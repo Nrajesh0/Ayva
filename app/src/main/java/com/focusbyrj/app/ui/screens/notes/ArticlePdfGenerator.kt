@@ -63,6 +63,28 @@ object ArticlePdfGenerator {
             }
         }
 
+        val pageContentHeight = PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM
+
+        fun drawPaged(layout: StaticLayout, left: Float, gap: Float = 6f) {
+            var line = 0
+            while (line < layout.lineCount) {
+                val top = layout.getLineTop(line)
+                ensureSpace((layout.getLineBottom(line) - top).toFloat())
+                var end = line + 1
+                while (end < layout.lineCount &&
+                    currentY + layout.getLineBottom(end) - top <= PAGE_HEIGHT - MARGIN_BOTTOM) end++
+                val height = (layout.getLineBottom(end - 1) - top).toFloat()
+                canvas.save()
+                canvas.clipRect(left, currentY, left + layout.width, currentY + height)
+                canvas.translate(left, currentY - top)
+                layout.draw(canvas)
+                canvas.restore()
+                currentY += height
+                line = end
+            }
+            currentY += gap
+        }
+
         // --- PAINTS ---
         val titlePaint = TextPaint().apply {
             color = Color.rgb(15, 23, 42) // #0F172A
@@ -156,12 +178,8 @@ object ArticlePdfGenerator {
         // 1. Draw Title / Header
         if (title.isNotBlank()) {
             val titleLayout = createStaticLayout(title, titlePaint, CONTENT_WIDTH.toInt())
-            ensureSpace(titleLayout.height.toFloat() + 32f)
-            canvas.save()
-            canvas.translate(MARGIN_LEFT, currentY)
-            titleLayout.draw(canvas)
-            canvas.restore()
-            currentY += titleLayout.height + 6f
+            drawPaged(titleLayout, MARGIN_LEFT)
+            ensureSpace(32f)
 
             // Date metadata
             val dateStr = "Exported from Focus Notes • " + SimpleDateFormat("MMMM d, yyyy", Locale.getDefault()).format(Date())
@@ -193,6 +211,11 @@ object ArticlePdfGenerator {
             checklistItems.forEach { item ->
                 val itemText = item.text
                 val textLayout = createStaticLayout(itemText, bodyPaint, (CONTENT_WIDTH - 24f).toInt())
+                if (textLayout.height + 6f > pageContentHeight) {
+                    val prefix = if (item.isChecked) "[x] " else "[ ] "
+                    drawPaged(createStaticLayout(prefix + itemText, bodyPaint, CONTENT_WIDTH.toInt()), MARGIN_LEFT)
+                    return@forEach
+                }
                 val rowHeight = maxOf(textLayout.height.toFloat(), 18f) + 6f
                 ensureSpace(rowHeight)
 
@@ -232,12 +255,7 @@ object ArticlePdfGenerator {
             lines.forEach { line ->
                 if (line.isNotBlank()) {
                     val layout = createStaticLayout(line, bodyPaint, CONTENT_WIDTH.toInt())
-                    ensureSpace(layout.height.toFloat() + 8f)
-                    canvas.save()
-                    canvas.translate(MARGIN_LEFT, currentY)
-                    layout.draw(canvas)
-                    canvas.restore()
-                    currentY += layout.height + 8f
+                    drawPaged(layout, MARGIN_LEFT, gap = 8f)
                 } else {
                     currentY += 8f
                 }
@@ -255,13 +273,7 @@ object ArticlePdfGenerator {
                                 else -> bodyPaint
                             }
                             val layout = createStaticLayout(block.text, paint, CONTENT_WIDTH.toInt())
-                            val spaceNeeded = layout.height.toFloat() + (if (isHeading1 || isHeading2) 12f else 6f)
-                            ensureSpace(spaceNeeded)
-                            canvas.save()
-                            canvas.translate(MARGIN_LEFT, currentY)
-                            layout.draw(canvas)
-                            canvas.restore()
-                            currentY += spaceNeeded
+                            drawPaged(layout, MARGIN_LEFT, gap = if (isHeading1 || isHeading2) 12f else 6f)
                         }
                     }
                     is NotesnookBlock.OutlineItem -> {
@@ -269,6 +281,10 @@ object ArticlePdfGenerator {
                             val indent = (block.level + 1) * 14f
                             val layout = createStaticLayout(block.text, bodyPaint, (CONTENT_WIDTH - indent - 14f).toInt())
                             val needed = layout.height.toFloat() + 5f
+                            if (needed > pageContentHeight) {
+                                drawPaged(layout, MARGIN_LEFT + indent + 12f)
+                                return@forEach
+                            }
                             ensureSpace(needed)
 
                             val bulletPaint = Paint().apply {
@@ -289,6 +305,10 @@ object ArticlePdfGenerator {
                         if (block.text.isNotBlank()) {
                             val layout = createStaticLayout(block.text, bodyPaint, (CONTENT_WIDTH - 28f).toInt())
                             val boxHeight = layout.height.toFloat() + 16f
+                            if (boxHeight + 8f > pageContentHeight) {
+                                drawPaged(layout, MARGIN_LEFT + 14f)
+                                return@forEach
+                            }
                             ensureSpace(boxHeight + 8f)
 
                             val rect = RectF(MARGIN_LEFT, currentY, MARGIN_LEFT + CONTENT_WIDTH, currentY + boxHeight)
@@ -330,6 +350,10 @@ object ArticlePdfGenerator {
                             }
                             val layout = createStaticLayout(block.text, quotePaint, (CONTENT_WIDTH - 24f).toInt())
                             val boxHeight = layout.height.toFloat() + 10f
+                            if (boxHeight + 8f > pageContentHeight) {
+                                drawPaged(layout, MARGIN_LEFT + 14f)
+                                return@forEach
+                            }
                             ensureSpace(boxHeight + 8f)
 
                             val quoteBar = Paint().apply {
@@ -353,6 +377,12 @@ object ArticlePdfGenerator {
                         val codeLayout = createStaticLayout(codeContent, codePaint, (CONTENT_WIDTH - 24f).toInt())
                         val headerHeight = 20f
                         val boxHeight = headerHeight + codeLayout.height.toFloat() + 16f
+                        if (boxHeight + 10f > pageContentHeight) {
+                            val printableCode = TextPaint(codePaint).apply { color = bodyPaint.color }
+                            val heading = block.language.ifBlank { "Code" }
+                            drawPaged(createStaticLayout("$heading\n$codeContent", printableCode, CONTENT_WIDTH.toInt()), MARGIN_LEFT)
+                            return@forEach
+                        }
                         ensureSpace(boxHeight + 10f)
 
                         val rect = RectF(MARGIN_LEFT, currentY, MARGIN_LEFT + CONTENT_WIDTH, currentY + boxHeight)
@@ -388,6 +418,10 @@ object ArticlePdfGenerator {
                         val formulaLayout = createStaticLayout(formulaText, mathPaint, (CONTENT_WIDTH - 28f).toInt())
                         val headerHeight = 18f
                         val boxHeight = headerHeight + formulaLayout.height.toFloat() + 14f
+                        if (boxHeight + 8f > pageContentHeight) {
+                            drawPaged(formulaLayout, MARGIN_LEFT + 14f)
+                            return@forEach
+                        }
                         ensureSpace(boxHeight + 8f)
 
                         val rect = RectF(MARGIN_LEFT, currentY, MARGIN_LEFT + CONTENT_WIDTH, currentY + boxHeight)
@@ -422,7 +456,7 @@ object ArticlePdfGenerator {
                     }
                     is NotesnookBlock.Table -> {
                         if (block.data.isNotEmpty()) {
-                            val colCount = block.data.maxOfOrNull { it.size } ?: 1
+                            val colCount = (block.data.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
                             val colWidth = CONTENT_WIDTH / colCount
 
                             // Draw table row by row with dynamic height and clear borders
@@ -431,11 +465,19 @@ object ArticlePdfGenerator {
                                 val cellLayouts = (0 until colCount).map { colIndex ->
                                     val cellText = row.getOrNull(colIndex) ?: ""
                                     val p = if (rowIndex == 0) tableHeaderPaint else tableCellPaint
-                                    createStaticLayout(cellText, p, (colWidth - 10f).toInt())
+                                    createStaticLayout(cellText, p, (colWidth - 10f).toInt().coerceAtLeast(1))
                                 }
                                 val maxCellHeight = cellLayouts.maxOfOrNull { it.height.toFloat() } ?: 14f
                                 val rowHeight = maxOf(maxCellHeight + 10f, 22f)
 
+                                if (rowHeight > pageContentHeight) {
+                                    row.forEachIndexed { column, cell ->
+                                        val header = block.data.first().getOrNull(column).orEmpty().ifBlank { "Column ${column + 1}" }
+                                        val value = if (rowIndex == 0) cell else "$header: $cell"
+                                        drawPaged(createStaticLayout(value, tableCellPaint, CONTENT_WIDTH.toInt()), MARGIN_LEFT)
+                                    }
+                                    return@forEachIndexed
+                                }
                                 ensureSpace(rowHeight)
 
                                 val rowTop = currentY
@@ -543,12 +585,7 @@ object ArticlePdfGenerator {
                     is NotesnookBlock.Image -> {
                         if (block.caption.isNotBlank()) {
                             val capLayout = createStaticLayout("[Image: ${block.caption}]", metaPaint, CONTENT_WIDTH.toInt())
-                            ensureSpace(capLayout.height.toFloat() + 8f)
-                            canvas.save()
-                            canvas.translate(MARGIN_LEFT, currentY)
-                            capLayout.draw(canvas)
-                            canvas.restore()
-                            currentY += capLayout.height + 8f
+                            drawPaged(capLayout, MARGIN_LEFT)
                         }
                     }
                 }

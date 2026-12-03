@@ -7,6 +7,8 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.focusbyrj.app.ui.tours.*
 
 import androidx.activity.compose.BackHandler
@@ -194,10 +196,13 @@ fun NotesScreen(
     val loadingNotes by viewModel.loadingNotes.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     var awaitingEditorClose by remember { mutableStateOf(false) }
-    LaunchedEffect(editingState, awaitingEditorClose) {
+    LaunchedEffect(editingState?.sessionId, awaitingEditorClose, saveStatus) {
         if (awaitingEditorClose && editingState == null) {
             awaitingEditorClose = false
             viewModel.consumeReturnRoute()?.let { onNavigateToRoute?.invoke(it) }
+        } else if (awaitingEditorClose && (saveStatus is NotesViewModel.NoteSaveStatus.Error ||
+                saveStatus is NotesViewModel.NoteSaveStatus.Idle)) {
+            awaitingEditorClose = false
         }
     }
     val canUndo by viewModel.canUndo.collectAsState()
@@ -205,7 +210,10 @@ fun NotesScreen(
     val selectedNoteIds by viewModel.selectedNoteIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val recordingState by viewModel.recordingState.collectAsState()
-    val playbackState by viewModel.playbackState.collectAsState()
+    val gridPlaybackFlow = remember(viewModel) {
+        viewModel.playbackState.map { it.currentPath to it.isPlaying }.distinctUntilChanged()
+    }
+    val gridPlayback by gridPlaybackFlow.collectAsState(initial = null to false)
     val economyProfile by FocusEconomyManager.profileFlow.collectAsState()
     val archiveMove by viewModel.archiveMove.collectAsState()
     val vaultStatus by viewModel.vaultStatus.collectAsState()
@@ -224,6 +232,7 @@ fun NotesScreen(
     var showVaultMnemonicRecoveryDialog by remember { mutableStateOf(false) }
     var showVaultExportPhraseDialog by remember { mutableStateOf(false) }
     var exportedPhraseWords by remember { mutableStateOf<List<String>?>(null) }
+    var phraseRequest by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var pendingUnlockNoteId by remember { mutableStateOf<Long?>(null) }
 
     val selectedNotes = remember(allNotes, selectedNoteIds) { allNotes.filter { it.id in selectedNoteIds } }
@@ -254,6 +263,9 @@ fun NotesScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                phraseRequest?.cancel()
+                showVaultExportPhraseDialog = false
+                exportedPhraseWords = null
                 viewModel.audioMemoManager.pauseRecording()
                 viewModel.cancelArchiveMoveAuthorization()
                 if (viewModel.isVaultUnlocked.value || viewModel.currentFolder.value == NoteFolder.ARCHIVE || viewModel.editingState.value?.isArchived == true) {
@@ -275,7 +287,7 @@ fun NotesScreen(
     }
 
     var showEditLabelsDialog by remember { mutableStateOf(false) }
-    var showSketchDialogFromDock by remember { mutableStateOf(false) }
+    var showSketchDialogFromDock by rememberSaveable { mutableStateOf(false) }
     var reviewedGeneration by remember { mutableStateOf(0L) }
     var reviewedTrash by remember { mutableStateOf(emptyList<NoteEntity>()) }
     var showEmptyTrashDialog by remember { mutableStateOf(false) }
@@ -539,7 +551,7 @@ fun NotesScreen(
 
                 // DYNAMIC LABELS LIST
                 allLabels.forEach { label ->
-                    val isLabelSelected = selectedLabelFilter == label
+                    val isLabelSelected = selectedLabelFilter.equals(label, ignoreCase = true)
                     NavigationDrawerItem(
                         icon = {
                             Icon(
@@ -561,8 +573,8 @@ fun NotesScreen(
                         },
                         selected = isLabelSelected,
                         onClick = {
-                            viewModel.setLabelFilter(if (isLabelSelected) null else label)
                             viewModel.setFolder(NoteFolder.NOTES)
+                            if (!isLabelSelected) viewModel.setLabelFilter(label)
                             coroutineScope.launch { drawerState.close() }
                         },
                         colors = NavigationDrawerItemDefaults.colors(
@@ -1276,12 +1288,15 @@ fun NotesScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = {
-                                    val words = viewModel.getOrConfigureRecoveryPhrase()
-                                    if (words != null) {
-                                        exportedPhraseWords = words
-                                        showVaultExportPhraseDialog = true
-                                    } else {
-                                        Toast.makeText(context, "Please unlock vault first", Toast.LENGTH_SHORT).show()
+                                    phraseRequest?.cancel()
+                                    phraseRequest = coroutineScope.launch {
+                                        val words = viewModel.getOrConfigureRecoveryPhrase()
+                                        if (words != null && !ArchiveVaultSecurity.isVaultLocked(context)) {
+                                            exportedPhraseWords = words
+                                            showVaultExportPhraseDialog = true
+                                        } else {
+                                            Toast.makeText(context, "Please unlock vault first", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(10.dp),
@@ -1490,8 +1505,8 @@ fun NotesScreen(
                                         },
                                         onLongClick = null,
                                         onTogglePin = { viewModel.togglePin(note) },
-                                        activePlayingAudioPath = playbackState.currentPath,
-                                        isAudioPlaying = playbackState.isPlaying,
+                                        activePlayingAudioPath = gridPlayback.first,
+                                        isAudioPlaying = gridPlayback.second,
                                         onToggleAudioPlay = { uri -> viewModel.toggleAudioPlayback(uri) },
                                         modifier = Modifier
                                             .animateItem()
@@ -1551,8 +1566,8 @@ fun NotesScreen(
                                     onRestore = if (currentFolder == NoteFolder.TRASH) { { viewModel.restoreNote(note) } } else null,
                                     onDeletePermanently = if (currentFolder == NoteFolder.TRASH) { { viewModel.deletePermanently(note) } } else null,
                                     onUnarchive = if (currentFolder == NoteFolder.ARCHIVE) { { viewModel.unarchiveNote(note) } } else null,
-                                    activePlayingAudioPath = playbackState.currentPath,
-                                    isAudioPlaying = playbackState.isPlaying,
+                                    activePlayingAudioPath = gridPlayback.first,
+                                    isAudioPlaying = gridPlayback.second,
                                     onToggleAudioPlay = { uri -> viewModel.toggleAudioPlayback(uri) },
                                     modifier = Modifier
                                         .animateItem()
@@ -1644,6 +1659,7 @@ fun NotesScreen(
                         )
             ) {
                 editingState?.let { state ->
+                    val playbackState by viewModel.playbackState.collectAsState()
                     KeepNoteEditor(
                         state = state,
                         onPrivateMediaRequest = privateMediaRequest,
@@ -1743,6 +1759,7 @@ fun NotesScreen(
             // =========================================================
             if (showSketchDialogFromDock) {
                 KeepSketchDialog(
+                    draftKey = "dock",
                     onDismiss = { showSketchDialogFromDock = false },
                     onSaveDrawing = { bitmap ->
                         viewModel.openNewNoteWithDrawing(bitmap)

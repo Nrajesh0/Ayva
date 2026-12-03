@@ -76,7 +76,11 @@ object RichTextEngine {
     fun parse(raw: String): Pair<String, List<RichSpan>> {
         if (raw.isEmpty()) return Pair("", emptyList())
 
-        if (raw.contains(NotesnookBlockManager.BLOCKS_PREFIX) && raw.contains(NotesnookBlockManager.BLOCKS_SUFFIX)) {
+        val prefix = raw.indexOf(NotesnookBlockManager.BLOCKS_PREFIX)
+        if (prefix >= 0 && com.focusbyrj.app.data.note.NoteContentFormat.endOfPayload(
+                raw, prefix + NotesnookBlockManager.BLOCKS_PREFIX.length
+            ) >= 0
+        ) {
             val blocks = NotesnookBlockManager.parse(raw)
             val sb = StringBuilder()
             val spans = mutableListOf<RichSpan>()
@@ -330,6 +334,9 @@ object RichTextEngine {
 
         val validSpans = spans.filter { it.isValid(plainText.length) }
         if (validSpans.isEmpty()) return plainText
+        if (validSpans.any { it.type == RichSpanType.TEXT_COLOR }) {
+            return NotesnookBlockManager.serialize(listOf(NotesnookBlock.Text(text = plainText, spans = validSpans)))
+        }
 
         val sb = StringBuilder()
         val lines = plainText.split('\n')
@@ -635,7 +642,9 @@ object RichTextEngine {
         newText: String,
         spans: List<RichSpan>,
         pendingTypes: Set<RichSpanType> = emptySet(),
-        pendingTextColor: String? = null
+        pendingTextColor: String? = null,
+        previousSelection: TextRange? = null,
+        currentSelection: TextRange? = null
     ): List<RichSpan> {
         val delta = newText.length - oldText.length
         if (delta == 0 && oldText == newText) return spans
@@ -652,6 +661,20 @@ object RichTextEngine {
             newEnd--
         }
 
+        if (previousSelection != null && currentSelection != null) {
+            val start = if (previousSelection.collapsed && delta < 0) currentSelection.min else previousSelection.min
+            val end = if (previousSelection.collapsed && delta < 0) start - delta else previousSelection.max
+            val insertedEnd = end + delta
+            if (start in 0..end && end <= oldText.length && insertedEnd in start..newText.length &&
+                oldText.regionMatches(0, newText, 0, start) &&
+                oldText.regionMatches(end, newText, insertedEnd, oldText.length - end)
+            ) {
+                startChange = start
+                oldEnd = end
+                newEnd = insertedEnd
+            }
+        }
+
         val updated = mutableListOf<RichSpan>()
         val textLength = newText.length
         val headingQuoteTypes = setOf(
@@ -663,8 +686,10 @@ object RichTextEngine {
         for (span in spans) {
             if (span.type in headingQuoteTypes && span.start <= startChange && span.end >= startChange) {
                 // Expand line-level heading/quote span to encompass the full line after text change
-                val lineStart = newText.lastIndexOf('\n', startIndex = max(0, startChange - 1)).let { if (it == -1) 0 else it + 1 }
-                val lineEnd = newText.indexOf('\n', startIndex = startChange).let { if (it == -1) textLength else it }
+                val anchor = if (span.start == startChange && oldEnd == startChange &&
+                    newText.getOrNull(startChange) == '\n') newEnd else startChange
+                val lineStart = newText.lastIndexOf('\n', startIndex = anchor - 1) + 1
+                val lineEnd = newText.indexOf('\n', startIndex = anchor).let { if (it == -1) textLength else it }
                 if (lineEnd > lineStart) {
                     updated.add(span.copy(start = lineStart, end = lineEnd))
                 }
@@ -708,8 +733,8 @@ object RichTextEngine {
             }
         }
 
-        if (delta > 0 && pendingTypes.isNotEmpty()) {
-            val lineStart = newText.lastIndexOf('\n', startIndex = max(0, startChange - 1)).let { if (it == -1) 0 else it + 1 }
+        if (newEnd > startChange && pendingTypes.isNotEmpty()) {
+            val lineStart = newText.lastIndexOf('\n', startIndex = startChange - 1).let { if (it == -1) 0 else it + 1 }
             val lineEnd = newText.indexOf('\n', startIndex = startChange).let { if (it == -1) textLength else it }
 
             for (pType in pendingTypes) {
@@ -722,7 +747,7 @@ object RichTextEngine {
                     }
                 } else {
                     val spanStart = startChange
-                    val spanEnd = startChange + delta
+                    val spanEnd = newEnd
                     if (spanEnd > spanStart) {
                         // Enforce mutual exclusivity for subscript & superscript
                         if (pType == RichSpanType.SUBSCRIPT) {
@@ -744,9 +769,9 @@ object RichTextEngine {
             }
         }
 
-        if (delta > 0 && pendingTextColor != null) {
+        if (newEnd > startChange && pendingTextColor != null) {
             val spanStart = startChange
-            val spanEnd = startChange + delta
+            val spanEnd = newEnd
             if (spanEnd > spanStart) {
                 val existingPrev = updated.firstOrNull { it.type == RichSpanType.TEXT_COLOR && it.payload == pendingTextColor && it.end == spanStart }
                 if (existingPrev != null) {

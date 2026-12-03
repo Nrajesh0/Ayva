@@ -7,6 +7,13 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -81,6 +88,7 @@ fun ArticleExportBottomSheet(
     isChecklist: Boolean = false,
     checklistItems: List<ChecklistItem> = emptyList(),
     isDark: Boolean,
+    isArchived: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -91,44 +99,50 @@ fun ArticleExportBottomSheet(
 
     var selectedFormat by remember { mutableStateOf(ExportFormat.PDF) }
 
-    val markdownContent = remember(title, blocks, content, isChecklist, checklistItems) {
-        ArticleExporter.exportToMarkdown(title, blocks, content, isChecklist, checklistItems)
-    }
-
-    val frontmatterContent = remember(title, blocks, content, labels, isChecklist, checklistItems) {
-        ArticleExporter.exportToMarkdownWithFrontmatter(
-            title = title,
-            blocks = blocks,
-            fallbackContent = content,
-            labels = labels,
-            isChecklist = isChecklist,
-            checklistItems = checklistItems
-        )
-    }
-
-    val htmlContent = remember(title, blocks, content, isChecklist, checklistItems) {
-        ArticleExporter.exportToHtml(title, blocks, content, isChecklist, checklistItems)
-    }
-
-    val plainTextContent = remember(title, blocks, content, isChecklist, checklistItems) {
-        buildString {
-            if (title.isNotBlank()) append(title).append("\n\n")
-            if (isChecklist && checklistItems.isNotEmpty()) {
-                checklistItems.forEach { item ->
-                    append(if (item.isChecked) "[x] " else "[ ] ").append(item.text).append("\n")
-                }
-            } else {
-                append(content)
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    var confirmPublicDownload by remember { mutableStateOf(false) }
+    val activeTextPreview by produceState<Pair<ExportFormat, String>?>(null, selectedFormat, title, blocks, content, labels, isChecklist, checklistItems) {
+        val format = selectedFormat
+        value = if (format.isBinary) null else try {
+            withContext(Dispatchers.Default) {
+                format to String(
+                    ArticleExporter.generateExportBytes(format, title, blocks, content, labels, isChecklist, checklistItems),
+                    Charsets.UTF_8
+                )
             }
-        }.trim()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("ArticleExport", "Could not prepare preview", error)
+            format to ""
+        }
+    }
+    val preview = activeTextPreview?.takeIf { it.first == selectedFormat }?.second
+    fun export(download: Boolean) {
+        if (exporting) return
+        val format = selectedFormat
+        exporting = true
+        scope.launch {
+            try {
+                if (download) ArticleExporter.saveToDownloads(context, format, title, blocks, content, labels, isChecklist, checklistItems)
+                else ArticleExporter.shareExportedFile(context, format, title, blocks, content, labels, isChecklist, checklistItems)
+            } finally {
+                exporting = false
+            }
+        }
     }
 
-    val activeTextPreview = when (selectedFormat) {
-        ExportFormat.MARKDOWN -> markdownContent
-        ExportFormat.MARKDOWN_FRONTMATTER -> frontmatterContent
-        ExportFormat.HTML -> htmlContent
-        ExportFormat.PLAIN_TEXT -> plainTextContent
-        else -> null
+    if (confirmPublicDownload) {
+        AlertDialog(
+            onDismissRequest = { confirmPublicDownload = false },
+            title = { Text("Download archived note?") },
+            text = { Text("This creates an unencrypted document in Downloads. It stays there after you lock the archive.") },
+            confirmButton = {
+                TextButton(onClick = { confirmPublicDownload = false; export(download = true) }) { Text("Download") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPublicDownload = false }) { Text("Cancel") } }
+        )
     }
 
     ModalBottomSheet(
@@ -247,7 +261,7 @@ fun ArticleExportBottomSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Preview Box
-            if (activeTextPreview != null) {
+            if (!selectedFormat.isBinary) {
                 // Text Preview (MD, Frontmatter, HTML, Text)
                 Surface(
                     color = if (isDark) Color(0xFF0F1115) else Color(0xFFF3F4F6),
@@ -264,7 +278,7 @@ fun ArticleExportBottomSheet(
                             .verticalScroll(rememberScrollState())
                     ) {
                         Text(
-                            text = activeTextPreview.ifBlank { "No content to preview" },
+                            text = preview?.take(12_000)?.ifBlank { "No content to preview" } ?: "Preparing preview…",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.5.sp,
@@ -352,18 +366,8 @@ fun ArticleExportBottomSheet(
             ) {
                 // Save to Downloads / Storage Button
                 Button(
-                    onClick = {
-                        val success = ArticleExporter.saveToDownloads(
-                            context = context,
-                            format = selectedFormat,
-                            title = title,
-                            blocks = blocks,
-                            fallbackContent = content,
-                            labels = labels,
-                            isChecklist = isChecklist,
-                            checklistItems = checklistItems
-                        )
-                    },
+                    enabled = !exporting,
+                    onClick = { if (isArchived) confirmPublicDownload = true else export(download = true) },
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -377,18 +381,8 @@ fun ArticleExportBottomSheet(
 
                 // Share File Button
                 OutlinedButton(
-                    onClick = {
-                        ArticleExporter.shareExportedFile(
-                            context = context,
-                            format = selectedFormat,
-                            title = title,
-                            blocks = blocks,
-                            fallbackContent = content,
-                            labels = labels,
-                            isChecklist = isChecklist,
-                            checklistItems = checklistItems
-                        )
-                    },
+                    enabled = !exporting,
+                    onClick = { export(download = false) },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -401,12 +395,16 @@ fun ArticleExportBottomSheet(
             }
 
             // Copy Text option for Markdown / HTML / PlainText
-            if (activeTextPreview != null) {
+            if (preview != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
+                        if (preview.length > 100_000) {
+                            Toast.makeText(context, "This document is too large to copy. Download or share the file.", Toast.LENGTH_LONG).show()
+                            return@OutlinedButton
+                        }
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Exported ${selectedFormat.displayName}", activeTextPreview)
+                        val clip = ClipData.newPlainText("Exported ${selectedFormat.displayName}", preview)
                         clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                         clipboard.setPrimaryClip(clip)
                         Toast.makeText(context, "Copied ${selectedFormat.displayName} to clipboard!", Toast.LENGTH_SHORT).show()

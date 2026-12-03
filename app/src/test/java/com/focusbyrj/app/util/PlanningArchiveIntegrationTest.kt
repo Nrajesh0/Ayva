@@ -163,6 +163,48 @@ class PlanningArchiveIntegrationTest {
         assertNull(current().reviewedRevision)
     }
 
+    @Test fun olderSnapshotRebindsCollisionsAndPreservesLivePlansAndVaultRows() = runBlocking {
+        val notes = NoteDatabase.getInstance(context).noteDao()
+        val safety = com.focusbyrj.app.util.backup.DataSafetyManager
+        val backupTask = Task(id = 7, title = "Snapshot task")
+        db.taskDao().insertTask(backupTask)
+        db.habitDao().insertHabit(Habit(id = 7, title = "Snapshot habit", createdAt = 10))
+        db.habitDao().insertOrUpdateLog(HabitLog(id = 7, habitId = 7, date = "2026-10-01", completedCount = 2))
+        val oldNote = com.focusbyrj.app.data.note.NoteEntity(id = 7, title = "Snapshot note", createdAt = 10)
+        notes.insertNote(oldNote)
+        seed(PlanWorkspace(goal = "Snapshot plan", steps = listOf(PlanStep(title = backupTask.title,
+            taskSnapshot = TaskJson.encode(backupTask).toString()))))
+        val path = checkNotNull(safety.writePreOpSnapshot(context, notes, "lineage", db))
+
+        context.getSharedPreferences(safety.LINEAGE_PREFS, 0).edit().putString("generation", "replacement").commit()
+        val liveTask = backupTask.copy(title = "Live task")
+        db.taskDao().insertTask(liveTask)
+        db.habitDao().insertHabit(Habit(id = 7, title = "Live habit", createdAt = 20))
+        db.habitDao().insertOrUpdateLog(HabitLog(id = 7, habitId = 7, date = "2026-10-01", completedCount = 8))
+        notes.insertNote(oldNote.copy(title = "Live private note", isArchived = true, createdAt = 20))
+        assertTrue(ArchiveVaultSecurity.setPasscode(context, "123456"))
+        ArchiveVaultSecurity.lockVault()
+        val liveNote = notes.getNoteByIdSync(7)!!
+        ConversationPlanStore.clearAll(context)
+        seed(PlanWorkspace(goal = "Live plan", steps = listOf(PlanStep(title = liveTask.title))))
+        assertFalse(safety.snapshotNeedsVault(context, path, notes))
+
+        safety.restoreSnapshot(context, path, notes, db).getOrThrow()
+        assertEquals(liveTask, db.taskDao().getTaskById(7))
+        assertEquals(liveNote, notes.getNoteByIdSync(7))
+        val restoredNote = notes.getAllNotesList().single { it.title == oldNote.title }
+        assertFalse(restoredNote.isArchived)
+        val habit = db.habitDao().getAllHabitsSync().single { it.title == "Snapshot habit" }
+        assertNotEquals(7L, habit.id)
+        assertEquals(2, db.habitDao().getLogForHabitAndDate(habit.id, "2026-10-01")?.completedCount)
+        assertEquals(8, db.habitDao().getLogForHabitAndDate(7, "2026-10-01")?.completedCount)
+        val plans = ConversationPlanStore(context).all()
+        assertEquals(setOf("Live plan", "Snapshot plan"), plans.map { it.goal }.toSet())
+        val linked = TaskJson.decode(JSONObject(plans.single { it.goal == "Snapshot plan" }.steps.single().taskSnapshot!!))
+        assertNotEquals(7L, linked.id)
+        assertEquals("Snapshot task", db.taskDao().getTaskById(linked.id)?.title)
+    }
+
     @Test fun restoreDoesNotSilentlyAdoptNativeTaskEdits() = runBlocking {
         val prior = Task(id = 5, title = "Expected title", updatedAt = 100)
         val plan = PlanWorkspace(goal = "Project", steps = listOf(PlanStep(title = prior.title, taskSnapshot = TaskJson.encode(prior).toString())))

@@ -334,7 +334,6 @@
         <activity
             android:name=".widget.QuickAddNoteItemActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:launchMode="singleInstance"
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:exported="false" />
@@ -343,7 +342,6 @@
         <activity
             android:name=".widget.QuickEditNoteActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:launchMode="singleInstance"
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize"

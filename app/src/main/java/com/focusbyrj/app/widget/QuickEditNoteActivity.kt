@@ -7,6 +7,7 @@
 
 package com.focusbyrj.app.widget
 
+import com.focusbyrj.app.ui.security.installOverlayTouchProtection
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -148,9 +149,8 @@ class QuickEditNoteActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        } catch (_: Exception) {}
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        installOverlayTouchProtection()
 
         val noteId = intent.getLongExtra(EXTRA_NOTE_ID, -1L).takeIf { it != -1L }
         val createNew = intent.getBooleanExtra(EXTRA_CREATE_NEW, false)
@@ -210,7 +210,6 @@ fun QuickEditNoteOverlay(
 
     val titleFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
-    val addItemFocusRequester = remember { FocusRequester() }
 
     val draftStore = rememberEditorDraft("quick-note:" + (noteId ?: "new:${appWidgetId ?: 0}"))
     var ready by remember { mutableStateOf(false) }
@@ -230,16 +229,16 @@ fun QuickEditNoteOverlay(
             onDismiss()
             return@LaunchedEffect
         }
-        if (noteId != null && (entity == null || entity.isTrashed ||
-                (entity.isArchived && com.focusbyrj.app.data.note.ArchiveVaultSecurity.getVaultStatus(appContext) ==
-                    com.focusbyrj.app.data.note.ArchiveVaultSecurity.VaultStatus.ENABLED))) {
+        if (noteId != null && (entity == null || entity.isTrashed || entity.isArchived ||
+                com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(entity))) {
             Toast.makeText(context, "This note is unavailable for widget editing.", Toast.LENGTH_SHORT).show()
             onDismiss()
             return@LaunchedEffect
         }
         val format = com.focusbyrj.app.ui.screens.notes.NotesnookBlockManager
         if (entity != null && (entity.content.contains(format.BLOCKS_PREFIX) ||
-                entity.content.contains(format.ALT_BLOCKS_START) || entity.content.contains("<!--TABLE_START:"))) {
+                entity.content.contains(format.ALT_BLOCKS_START) || entity.content.contains("<!--TABLE_START:") ||
+                com.focusbyrj.app.ui.screens.notes.RichTextEngine.parse(entity.content).second.isNotEmpty())) {
             context.startActivity(Intent(context, com.focusbyrj.app.MainActivity::class.java).putExtra("open_note_id", entity.id))
             onDismiss()
             return@LaunchedEffect
@@ -253,7 +252,8 @@ fun QuickEditNoteOverlay(
         isChecklistMode = draft.optBoolean("checklist", entity?.isChecklist ?: initialIsChecklist)
         colorKey = draft.optString("color", entity?.colorKey ?: "default")
         isPinned = draft.optBoolean("pinned", entity?.isPinned ?: false)
-        checklistItems.addAll(ChecklistItem.listFromJson(draft.optString("items", entity?.checklistJson ?: "[]")))
+        checklistItems.addAll(if (draft.has("items")) ChecklistItem.listFromJson(draft.getString("items"))
+            else entity?.getChecklistItems().orEmpty())
         ready = true
     }
 
@@ -323,10 +323,13 @@ fun QuickEditNoteOverlay(
                 check(original?.updatedAt == draftRevision) {
                     "This note changed elsewhere. Your draft is retained. Copy your changes or discard and reopen the note."
                 }
-                val trimmedTitle = title.trim()
-                val trimmedContent = content.trim()
+                val unchanged = original != null && title == original.title && content == original.content &&
+                    isChecklistMode == original.isChecklist && (!isChecklistMode || checklistItems.toList() == original.getChecklistItems()) &&
+                    colorKey == original.colorKey && isPinned == original.isPinned
+                val trimmedTitle = if (original?.title == title) title else title.trim()
+                val trimmedContent = content
 
-                val jsonChecklist = ChecklistItem.listToJson(checklistItems.toList())
+                val jsonChecklist = if (isChecklistMode) ChecklistItem.listToJson(checklistItems.toList()) else "[]"
                 val candidate = original?.copy(
                     title = trimmedTitle,
                     content = trimmedContent,
@@ -353,13 +356,19 @@ fun QuickEditNoteOverlay(
                             "Notes were restored. Your draft is retained; copy your changes or discard and reopen the note."
                         }
                         val result = when {
+                            unchanged -> {
+                                check(noteDao.getNoteByIdSync(original!!.id)?.updatedAt == original.updatedAt) {
+                                    "This note changed elsewhere. Reopen it to see the latest version."
+                                }
+                                original
+                            }
                             candidate.isEmptyNote() -> {
                                 if (original != null) {
                                     val now = System.currentTimeMillis()
                                     checkNotNull(DataSafetyManager.writePreOpSnapshot(appContext, noteDao, "empty_note_soft_delete")) {
                                         "Could not create a recovery snapshot. Your note was kept."
                                     }
-                                    checkNotNull(noteDao.compareAndSave(original.copy(isTrashed = true, trashedAt = now, updatedAt = now), original.updatedAt)) {
+                                    checkNotNull(noteDao.compareAndSave(original.copy(isTrashed = true, isPinned = false, trashedAt = now, updatedAt = now), original.updatedAt)) {
                                         "This note changed elsewhere. Your draft is retained."
                                     }
                                 }
@@ -513,18 +522,13 @@ fun QuickEditNoteOverlay(
                         onClick = {
                             if (isChecklistMode) {
                                 // Convert checklist to plain text
-                                val converted = checklistItems.map { it.text }.filter { it.isNotBlank() }.joinToString("\n")
-                                content = converted
-                                checklistItems.clear()
+                                content = checklistItems.joinToString("\n") { it.text }
                                 isChecklistMode = false
                             } else {
                                 // Convert plain text to checklist
-                                val lines = content.lines().filter { it.isNotBlank() }
-                                checklistItems.clear()
-                                if (lines.isNotEmpty()) {
-                                    checklistItems.addAll(lines.map { ChecklistItem(text = it, isChecked = false) })
-                                } else {
-                                    checklistItems.add(ChecklistItem(text = "", isChecked = false))
+                                if (checklistItems.isEmpty() || checklistItems.joinToString("\n") { it.text } != content) {
+                                    checklistItems.clear()
+                                    checklistItems.addAll(content.lines().map { ChecklistItem(text = it) })
                                 }
                                 content = ""
                                 isChecklistMode = true
@@ -622,7 +626,14 @@ fun QuickEditNoteOverlay(
                         .fillMaxWidth()
                         .focusRequester(titleFocusRequester),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = { contentFocusRequester.requestFocus() }),
+                    keyboardActions = KeyboardActions(onNext = {
+                        if (!isChecklistMode) contentFocusRequester.requestFocus()
+                        else {
+                            val first = checklistItems.firstOrNull { !it.isChecked }
+                                ?: ChecklistItem().also { checklistItems.add(0, it) }
+                            targetFocusItemId = first.id
+                        }
+                    }),
                     singleLine = true
                 )
 
@@ -673,6 +684,17 @@ fun QuickEditNoteOverlay(
                     val uncompletedItems = checklistItems.filter { !it.isChecked }
                     val completedItems = checklistItems.filter { it.isChecked }
 
+                    LaunchedEffect(targetFocusItemId, completedExpanded) {
+                        val id = targetFocusItemId ?: return@LaunchedEffect
+                        val pending = uncompletedItems.indexOfFirst { it.id == id }
+                        val done = completedItems.indexOfFirst { it.id == id }
+                        if (pending >= 0) checklistListState.scrollToItem(pending)
+                        else if (done >= 0) {
+                            if (completedExpanded) checklistListState.scrollToItem(uncompletedItems.size + 2 + done)
+                            else completedExpanded = true
+                        }
+                    }
+
                     LazyColumn(
                         state = checklistListState,
                         modifier = Modifier
@@ -692,14 +714,14 @@ fun QuickEditNoteOverlay(
                                 onFocused = { if (targetFocusItemId == item.id) targetFocusItemId = null },
                                 onMoveUp = {
                                     val idx = checklistItems.indexOfFirst { it.id == item.id }
-                                    if (idx > 0) {
+                                    if (idx > 0 && checklistItems[idx - 1].isChecked == item.isChecked) {
                                         val moved = checklistItems.removeAt(idx)
                                         checklistItems.add(idx - 1, moved)
                                     }
                                 },
                                 onMoveDown = {
                                     val idx = checklistItems.indexOfFirst { it.id == item.id }
-                                    if (idx != -1 && idx < checklistItems.size - 1) {
+                                    if (idx in 0 until checklistItems.lastIndex && checklistItems[idx + 1].isChecked == item.isChecked) {
                                         val moved = checklistItems.removeAt(idx)
                                         checklistItems.add(idx + 1, moved)
                                     }
@@ -827,14 +849,14 @@ fun QuickEditNoteOverlay(
                                         onFocused = { if (targetFocusItemId == item.id) targetFocusItemId = null },
                                         onMoveUp = {
                                             val idx = checklistItems.indexOfFirst { it.id == item.id }
-                                            if (idx > 0) {
+                                            if (idx > 0 && checklistItems[idx - 1].isChecked == item.isChecked) {
                                                 val moved = checklistItems.removeAt(idx)
                                                 checklistItems.add(idx - 1, moved)
                                             }
                                         },
                                         onMoveDown = {
                                             val idx = checklistItems.indexOfFirst { it.id == item.id }
-                                            if (idx != -1 && idx < checklistItems.size - 1) {
+                                            if (idx in 0 until checklistItems.lastIndex && checklistItems[idx + 1].isChecked == item.isChecked) {
                                                 val moved = checklistItems.removeAt(idx)
                                                 checklistItems.add(idx + 1, moved)
                                             }

@@ -28,11 +28,13 @@ fun VoiceRecordDialog(
 ) {
     val context = LocalContext.current
     val style = remember { VoiceStyle.read(context) }
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = false)) {
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val requestCancel = { if (liveTranscript.isBlank()) onCancel() else confirmDiscard = true }
+    Dialog(onDismissRequest = requestCancel, properties = DialogProperties(dismissOnClickOutside = false)) {
         Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp, modifier = Modifier.testTag("voice_record_dialog")) {
             VoiceCaptureContent(style, amplitude, elapsedSeconds, liveTranscript, isRecording, isListening, isPaused,
-                statusMessage, errorMessage, onCancel, onDone, onPause, onRetry,
+                statusMessage, errorMessage, requestCancel, onDone, onPause, onRetry,
                 retryAfterSeconds = retryAfterSeconds, onTranscriptEdit = onTranscriptEdit,
                 onCopyDiagnostics = if (diagnosticInfo.isBlank()) null else ({
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -44,5 +46,18 @@ fun VoiceRecordDialog(
                     catch (_: Exception) { Toast.makeText(context, "Open Voice settings to check offline speech languages.", Toast.LENGTH_LONG).show() }
                 })
         }
+    }
+    if (confirmDiscard) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { androidx.compose.material3.Text("Discard transcription?") },
+            text = { androidx.compose.material3.Text("The current transcript will be lost.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Discard") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmDiscard = false }) { androidx.compose.material3.Text("Keep recording") }
+            }
+        )
     }
 }

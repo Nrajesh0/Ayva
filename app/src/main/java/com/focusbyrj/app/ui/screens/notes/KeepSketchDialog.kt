@@ -7,6 +7,18 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.widget.Toast
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
@@ -101,6 +113,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
@@ -190,24 +203,77 @@ object KeepSketchHelper {
     }
 }
 
+internal class SketchDraft : ViewModel() {
+    val paths = mutableStateListOf<DrawingPath>()
+    var canvasSize by mutableStateOf(IntSize.Zero)
+    private val undo = mutableStateListOf<List<DrawingPath>>()
+    private val redo = mutableStateListOf<List<DrawingPath>>()
+    val canUndo get() = undo.isNotEmpty()
+    val canRedo get() = redo.isNotEmpty()
+
+    fun record(before: List<DrawingPath>) {
+        if (before == paths) return
+        if (undo.size == 50) undo.removeAt(0)
+        undo.add(before)
+        redo.clear()
+    }
+
+    fun undo() {
+        if (!canUndo) return
+        redo.add(paths.toList())
+        val previous = undo.removeAt(undo.lastIndex)
+        paths.clear()
+        paths.addAll(previous)
+    }
+
+    fun redo() {
+        if (!canRedo) return
+        undo.add(paths.toList())
+        val next = redo.removeAt(redo.lastIndex)
+        paths.clear()
+        paths.addAll(next)
+    }
+
+    fun clear() {
+        paths.clear()
+        canvasSize = IntSize.Zero
+        undo.clear()
+        redo.clear()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun KeepSketchDialog(
     onDismiss: () -> Unit,
-    onSaveDrawing: (Bitmap) -> Unit
+    onSaveDrawing: (Bitmap) -> Unit,
+    draftKey: String = "editor",
+    retainOnRotation: Boolean = true
 ) {
     val isSystemDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val haptic = LocalHapticFeedback.current
 
-    // History Stacks for Undo / Redo
-    val paths = remember { mutableStateListOf<DrawingPath>() }
-    val redoStack = remember { mutableStateListOf<DrawingPath>() }
+    val context = LocalContext.current
+    val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+        .filterIsInstance<Activity>().firstOrNull()
+    val draft: SketchDraft = viewModel(key = "sketch:$draftKey")
+    val paths = draft.paths
     val currentPoints = remember { mutableStateListOf<Offset>() }
+    var strokeStart by remember { mutableStateOf<List<DrawingPath>?>(null) }
+    val scope = rememberCoroutineScope()
+    var rendering by remember { mutableStateOf(false) }
+    DisposableEffect(draft, activity, retainOnRotation) {
+        onDispose {
+            if (!retainOnRotation || activity?.isChangingConfigurations != true) draft.clear()
+        }
+    }
 
     // Active tool settings
     var currentTool by remember { mutableStateOf(DrawingTool.PEN) }
     var currentShapeType by remember { mutableStateOf(DrawingShapeType.LINE) }
-    var paperStyle by remember { mutableStateOf(if (isSystemDark) PaperStyle.BLACKBOARD else PaperStyle.BLANK) }
+    var paperStyle by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (isSystemDark) PaperStyle.BLACKBOARD else PaperStyle.BLANK)
+    }
 
     // Colors & Sizes
     val defaultPenColor = if (paperStyle == PaperStyle.BLACKBOARD) Color(0xFFF1F3F4) else Color(0xFF202124)
@@ -238,7 +304,20 @@ fun KeepSketchDialog(
     // Interactive shape dragging state
     var shapeDragStart by remember { mutableStateOf<Offset?>(null) }
     var shapeDragCurrent by remember { mutableStateOf<Offset?>(null) }
-    var canvasSize by remember { mutableStateOf(IntSize(1080, 1440)) }
+    var displayedSize by remember { mutableStateOf(IntSize.Zero) }
+    val canvasSize = draft.canvasSize
+    val canvasScale = if (canvasSize == IntSize.Zero || displayedSize == IntSize.Zero) 1f else minOf(
+        displayedSize.width.toFloat() / canvasSize.width, displayedSize.height.toFloat() / canvasSize.height
+    )
+    val canvasOffset = Offset(
+        (displayedSize.width - canvasSize.width * canvasScale) / 2,
+        (displayedSize.height - canvasSize.height * canvasScale) / 2
+    )
+
+    fun canvasPoint(position: Offset): Offset {
+        val point = (position - canvasOffset) / canvasScale
+        return Offset(point.x.coerceIn(0f, canvasSize.width.toFloat()), point.y.coerceIn(0f, canvasSize.height.toFloat()))
+    }
 
     // Comprehensive Organized Color Palette (Never cut off)
     val colorCategories = remember {
@@ -359,13 +438,10 @@ fun KeepSketchDialog(
                         ) {
                             IconButton(
                                 onClick = {
-                                    if (paths.isNotEmpty()) {
-                                        val removed = paths.removeAt(paths.size - 1)
-                                        redoStack.add(removed)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
+                                    draft.undo()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 },
-                                enabled = paths.isNotEmpty(),
+                                enabled = draft.canUndo && !rendering,
                                 modifier = Modifier
                                     .size(38.dp)
                                     .testTag("sketch_undo_button")
@@ -373,20 +449,17 @@ fun KeepSketchDialog(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Undo,
                                     contentDescription = "Undo",
-                                    tint = if (paths.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                    tint = if (draft.canUndo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
 
                             IconButton(
                                 onClick = {
-                                    if (redoStack.isNotEmpty()) {
-                                        val restored = redoStack.removeAt(redoStack.size - 1)
-                                        paths.add(restored)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
+                                    draft.redo()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 },
-                                enabled = redoStack.isNotEmpty(),
+                                enabled = draft.canRedo && !rendering,
                                 modifier = Modifier
                                     .size(38.dp)
                                     .testTag("sketch_redo_button")
@@ -394,7 +467,7 @@ fun KeepSketchDialog(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Redo,
                                     contentDescription = "Redo",
-                                    tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                    tint = if (draft.canRedo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -443,123 +516,33 @@ fun KeepSketchDialog(
                             // Done / Save Button
                             Button(
                                 onClick = {
-                                    val rawW = if (canvasSize.width > 0) canvasSize.width else 1080
-                                    val rawH = if (canvasSize.height > 0) canvasSize.height else 1440
-                                    val maxDim = 1920
-                                    val scale = minOf(1f, maxDim.toFloat() / maxOf(rawW, rawH).coerceAtLeast(1))
-                                    val w = (rawW * scale).toInt().coerceAtLeast(1)
-                                    val h = (rawH * scale).toInt().coerceAtLeast(1)
-
-                                    try {
-                                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                        val canvas = android.graphics.Canvas(bitmap)
-
-                                        // 1. Draw Paper Background onto Bitmap
-                                        val bgPaint = Paint().apply { isAntiAlias = true }
-                                        when (paperStyle) {
-                                            PaperStyle.BLANK -> {
-                                                canvas.drawColor(if (isSystemDark) android.graphics.Color.rgb(30, 31, 34) else android.graphics.Color.WHITE)
+                                    if (rendering) return@Button
+                                    val strokes = paths.toList()
+                                    val size = canvasSize
+                                    val paper = paperStyle
+                                    rendering = true
+                                    scope.launch {
+                                        var produced: Bitmap? = null
+                                        try {
+                                            val bitmap = withContext(Dispatchers.Default) {
+                                                renderSketch(strokes, size, paper, isSystemDark).also { produced = it }
                                             }
-                                            PaperStyle.BLACKBOARD -> {
-                                                canvas.drawColor(android.graphics.Color.rgb(20, 22, 26))
-                                            }
-                                            PaperStyle.DOTS, PaperStyle.LINES, PaperStyle.GRID -> {
-                                                canvas.drawColor(if (isSystemDark) android.graphics.Color.rgb(30, 31, 34) else android.graphics.Color.WHITE)
-                                                val linePaint = Paint().apply {
-                                                    isAntiAlias = true
-                                                    color = if (isSystemDark) android.graphics.Color.argb(40, 255, 255, 255) else android.graphics.Color.argb(40, 0, 0, 0)
-                                                    strokeWidth = 2f * scale
-                                                }
-                                                if (paperStyle == PaperStyle.LINES) {
-                                                    val step = KeepSketchHelper.calculateLineStep(60f, scale)
-                                                    var y = step
-                                                    while (y < h) {
-                                                        canvas.drawLine(0f, y, w.toFloat(), y, linePaint)
-                                                        y += step
-                                                    }
-                                                } else if (paperStyle == PaperStyle.GRID) {
-                                                    val step = KeepSketchHelper.calculateLineStep(50f, scale)
-                                                    var x = step
-                                                    while (x < w) {
-                                                        canvas.drawLine(x, 0f, x, h.toFloat(), linePaint)
-                                                        x += step
-                                                    }
-                                                    var y = step
-                                                    while (y < h) {
-                                                        canvas.drawLine(0f, y, w.toFloat(), y, linePaint)
-                                                        y += step
-                                                    }
-                                                } else if (paperStyle == PaperStyle.DOTS) {
-                                                    val step = KeepSketchHelper.calculateLineStep(40f, scale)
-                                                    var x = step
-                                                    while (x < w) {
-                                                        var y = step
-                                                        while (y < h) {
-                                                            canvas.drawCircle(x, y, (3f * scale).coerceAtLeast(1f), linePaint)
-                                                            y += step
-                                                        }
-                                                        x += step
-                                                    }
-                                                }
-                                            }
+                                            onSaveDrawing(bitmap)
+                                            produced = null
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            android.util.Log.w("KeepSketchDialog", "Could not render sketch", error)
+                                            Toast.makeText(context, "Could not save this sketch. Try again.", Toast.LENGTH_LONG).show()
+                                        } catch (_: OutOfMemoryError) {
+                                            Toast.makeText(context, "Could not save this sketch. Try again.", Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            produced?.recycle()
+                                            rendering = false
                                         }
-
-                                        // 2. Draw Vector Strokes & Shapes onto Bitmap
-                                        val strokePaint = Paint().apply {
-                                            isAntiAlias = true
-                                            style = Paint.Style.STROKE
-                                            strokeCap = Paint.Cap.ROUND
-                                            strokeJoin = Paint.Join.ROUND
-                                        }
-
-                                        for (item in paths) {
-                                            val alphaInt = KeepSketchHelper.coerceColorComponent(item.color.alpha * item.opacity)
-                                            val argb = android.graphics.Color.argb(
-                                                alphaInt,
-                                                KeepSketchHelper.coerceColorComponent(item.color.red),
-                                                KeepSketchHelper.coerceColorComponent(item.color.green),
-                                                KeepSketchHelper.coerceColorComponent(item.color.blue)
-                                            )
-                                            strokePaint.color = argb
-                                            strokePaint.strokeWidth = item.strokeWidth * scale
-
-                                            if (item.tool == DrawingTool.HIGHLIGHTER) {
-                                                strokePaint.strokeCap = Paint.Cap.SQUARE
-                                            } else {
-                                                strokePaint.strokeCap = Paint.Cap.ROUND
-                                            }
-
-                                            if (item.shapeType != null && item.startPoint != null && item.endPoint != null) {
-                                                val scaledStart = Offset(item.startPoint.x * scale, item.startPoint.y * scale)
-                                                val scaledEnd = Offset(item.endPoint.x * scale, item.endPoint.y * scale)
-                                                drawShapeOnAndroidCanvas(canvas, strokePaint, item.shapeType, scaledStart, scaledEnd)
-                                            } else if (item.points.size > 1) {
-                                                val aPath = AndroidPath()
-                                                aPath.moveTo(item.points[0].x * scale, item.points[0].y * scale)
-                                                for (i in 1 until item.points.size) {
-                                                    val p0 = item.points[i - 1]
-                                                    val p1 = item.points[i]
-                                                    val midX = ((p0.x + p1.x) / 2f) * scale
-                                                    val midY = ((p0.y + p1.y) / 2f) * scale
-                                                    aPath.quadTo(p0.x * scale, p0.y * scale, midX, midY)
-                                                }
-                                                val last = item.points.last()
-                                                aPath.lineTo(last.x * scale, last.y * scale)
-                                                canvas.drawPath(aPath, strokePaint)
-                                            } else if (item.points.size == 1) {
-                                                val pt = item.points[0]
-                                                val origStyle = strokePaint.style
-                                                strokePaint.style = Paint.Style.FILL
-                                                canvas.drawCircle(pt.x * scale, pt.y * scale, (item.strokeWidth * scale) / 2f, strokePaint)
-                                                strokePaint.style = origStyle
-                                            }
-                                        }
-
-                                        onSaveDrawing(bitmap)
-                                    } catch (oom: Throwable) {
-                                        android.util.Log.e("KeepSketchDialog", "Failed to allocate sketch export bitmap", oom)
                                     }
                                 },
+                                enabled = !rendering,
                                 shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -598,10 +581,15 @@ fun KeepSketchDialog(
                                 else -> if (isSystemDark) Color(0xFF1E2024) else Color(0xFFFFFFFF)
                             }
                         )
-                        .onSizeChanged { canvasSize = it }
-                        .pointerInput(currentTool, currentShapeType, selectedColor, selectedStrokeWidth, selectedOpacity) {
+                        .onSizeChanged { size ->
+                            displayedSize = size
+                            if (draft.canvasSize == IntSize.Zero && size.width > 0 && size.height > 0) draft.canvasSize = size
+                        }
+                        .pointerInput(currentTool, currentShapeType, selectedColor, selectedStrokeWidth, selectedOpacity, canvasScale, canvasOffset) {
                             detectDragGestures(
-                                onDragStart = { offset ->
+                                onDragStart = { displayedPoint ->
+                                    val offset = canvasPoint(displayedPoint)
+                                    strokeStart = paths.toList()
                                     if (currentTool == DrawingTool.ERASER) {
                                         val erased = erasePathsNear(paths, offset, selectedStrokeWidth * 2.5f)
                                         if (erased) {
@@ -611,7 +599,6 @@ fun KeepSketchDialog(
                                         shapeDragStart = offset
                                         shapeDragCurrent = offset
                                     } else {
-                                        redoStack.clear()
                                         currentPoints.clear()
                                         currentPoints.add(offset)
                                     }
@@ -619,14 +606,14 @@ fun KeepSketchDialog(
                                 onDrag = { change, _ ->
                                     change.consume()
                                     if (currentTool == DrawingTool.ERASER) {
-                                        val erased = erasePathsNear(paths, change.position, selectedStrokeWidth * 2.5f)
+                                        val erased = erasePathsNear(paths, canvasPoint(change.position), selectedStrokeWidth * 2.5f)
                                         if (erased) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     } else if (currentTool == DrawingTool.SHAPE) {
-                                        shapeDragCurrent = change.position
+                                        shapeDragCurrent = canvasPoint(change.position)
                                     } else {
-                                        currentPoints.add(change.position)
+                                        currentPoints.add(canvasPoint(change.position))
                                     }
                                 },
                                 onDragEnd = {
@@ -664,89 +651,103 @@ fun KeepSketchDialog(
                                         )
                                         currentPoints.clear()
                                     }
+                                    strokeStart?.let(draft::record)
+                                    strokeStart = null
+                                },
+                                onDragCancel = {
+                                    strokeStart?.let(draft::record)
+                                    strokeStart = null
+                                    shapeDragStart = null
+                                    shapeDragCurrent = null
+                                    currentPoints.clear()
                                 }
                             )
                         }
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        // 1. Draw Paper Grids / Dots / Lines
-                        drawPaperPattern(paperStyle, isSystemDark, size)
+                        withTransform({
+                            translate(canvasOffset.x, canvasOffset.y)
+                            scale(canvasScale, canvasScale, pivot = Offset.Zero)
+                        }) {
+                            // 1. Draw Paper Grids / Dots / Lines
+                            drawPaperPattern(paperStyle, isSystemDark, Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()))
 
-                        // 2. Draw Committed Paths & Shapes with Smooth Quadratic Beziers
-                        for (pathData in paths) {
-                            if (pathData.shapeType != null && pathData.startPoint != null && pathData.endPoint != null) {
-                                drawVectorShape(
-                                    drawScope = this,
-                                    shapeType = pathData.shapeType,
-                                    start = pathData.startPoint,
-                                    end = pathData.endPoint,
-                                    color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
-                                    strokeWidth = pathData.strokeWidth
-                                )
-                            } else if (pathData.points.size > 1) {
-                                val smoothPath = createSmoothPath(pathData.points)
-                                val cap = if (pathData.tool == DrawingTool.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round
+                            // 2. Draw Committed Paths & Shapes with Smooth Quadratic Beziers
+                            for (pathData in paths) {
+                                if (pathData.shapeType != null && pathData.startPoint != null && pathData.endPoint != null) {
+                                    drawVectorShape(
+                                        drawScope = this,
+                                        shapeType = pathData.shapeType,
+                                        start = pathData.startPoint,
+                                        end = pathData.endPoint,
+                                        color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
+                                        strokeWidth = pathData.strokeWidth
+                                    )
+                                } else if (pathData.points.size > 1) {
+                                    val smoothPath = createSmoothPath(pathData.points)
+                                    val cap = if (pathData.tool == DrawingTool.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round
+                                    drawPath(
+                                        path = smoothPath,
+                                        color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
+                                        style = Stroke(
+                                            width = pathData.strokeWidth,
+                                            cap = cap,
+                                            join = StrokeJoin.Round
+                                        )
+                                    )
+                                } else if (pathData.points.size == 1) {
+                                    drawCircle(
+                                        color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
+                                        radius = pathData.strokeWidth / 2f,
+                                        center = pathData.points[0]
+                                    )
+                                }
+                            }
+
+                            // 3. Draw Active Freehand Stroke with Smooth Interpolation
+                            if (currentPoints.size > 1) {
+                                val activeSmoothPath = createSmoothPath(currentPoints)
+                                val effectiveOpacity = when (currentTool) {
+                                    DrawingTool.HIGHLIGHTER -> 0.35f * selectedOpacity
+                                    DrawingTool.PENCIL -> 0.85f * selectedOpacity
+                                    DrawingTool.MARKER -> 0.75f * selectedOpacity
+                                    else -> selectedOpacity
+                                }
+                                val cap = if (currentTool == DrawingTool.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round
                                 drawPath(
-                                    path = smoothPath,
-                                    color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
+                                    path = activeSmoothPath,
+                                    color = selectedColor.copy(alpha = selectedColor.alpha * effectiveOpacity),
                                     style = Stroke(
-                                        width = pathData.strokeWidth,
+                                        width = selectedStrokeWidth,
                                         cap = cap,
                                         join = StrokeJoin.Round
                                     )
                                 )
-                            } else if (pathData.points.size == 1) {
+                            } else if (currentPoints.size == 1) {
+                                val effectiveOpacity = when (currentTool) {
+                                    DrawingTool.HIGHLIGHTER -> 0.35f * selectedOpacity
+                                    DrawingTool.PENCIL -> 0.85f * selectedOpacity
+                                    DrawingTool.MARKER -> 0.75f * selectedOpacity
+                                    else -> selectedOpacity
+                                }
                                 drawCircle(
-                                    color = pathData.color.copy(alpha = pathData.color.alpha * pathData.opacity),
-                                    radius = pathData.strokeWidth / 2f,
-                                    center = pathData.points[0]
+                                    color = selectedColor.copy(alpha = selectedColor.alpha * effectiveOpacity),
+                                    radius = selectedStrokeWidth / 2f,
+                                    center = currentPoints[0]
                                 )
                             }
-                        }
 
-                        // 3. Draw Active Freehand Stroke with Smooth Interpolation
-                        if (currentPoints.size > 1) {
-                            val activeSmoothPath = createSmoothPath(currentPoints)
-                            val effectiveOpacity = when (currentTool) {
-                                DrawingTool.HIGHLIGHTER -> 0.35f * selectedOpacity
-                                DrawingTool.PENCIL -> 0.85f * selectedOpacity
-                                DrawingTool.MARKER -> 0.75f * selectedOpacity
-                                else -> selectedOpacity
-                            }
-                            val cap = if (currentTool == DrawingTool.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round
-                            drawPath(
-                                path = activeSmoothPath,
-                                color = selectedColor.copy(alpha = selectedColor.alpha * effectiveOpacity),
-                                style = Stroke(
-                                    width = selectedStrokeWidth,
-                                    cap = cap,
-                                    join = StrokeJoin.Round
+                            // 4. Draw Live Interactive Shape Dragging Preview
+                            if (currentTool == DrawingTool.SHAPE && shapeDragStart != null && shapeDragCurrent != null) {
+                                drawVectorShape(
+                                    drawScope = this,
+                                    shapeType = currentShapeType,
+                                    start = shapeDragStart!!,
+                                    end = shapeDragCurrent!!,
+                                    color = selectedColor.copy(alpha = selectedColor.alpha * selectedOpacity),
+                                    strokeWidth = selectedStrokeWidth
                                 )
-                            )
-                        } else if (currentPoints.size == 1) {
-                            val effectiveOpacity = when (currentTool) {
-                                DrawingTool.HIGHLIGHTER -> 0.35f * selectedOpacity
-                                DrawingTool.PENCIL -> 0.85f * selectedOpacity
-                                DrawingTool.MARKER -> 0.75f * selectedOpacity
-                                else -> selectedOpacity
                             }
-                            drawCircle(
-                                color = selectedColor.copy(alpha = selectedColor.alpha * effectiveOpacity),
-                                radius = selectedStrokeWidth / 2f,
-                                center = currentPoints[0]
-                            )
-                        }
-
-                        // 4. Draw Live Interactive Shape Dragging Preview
-                        if (currentTool == DrawingTool.SHAPE && shapeDragStart != null && shapeDragCurrent != null) {
-                            drawVectorShape(
-                                drawScope = this,
-                                shapeType = currentShapeType,
-                                start = shapeDragStart!!,
-                                end = shapeDragCurrent!!,
-                                color = selectedColor.copy(alpha = selectedColor.alpha * selectedOpacity),
-                                strokeWidth = selectedStrokeWidth
-                            )
                         }
                     }
 
@@ -1394,8 +1395,9 @@ fun KeepSketchDialog(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        val before = paths.toList()
                         paths.clear()
-                        redoStack.clear()
+                        draft.record(before)
                         currentPoints.clear()
                         showClearConfirmationDialog = false
                     }
@@ -1433,6 +1435,122 @@ fun KeepSketchDialog(
                 }
             }
         )
+    }
+}
+
+private fun renderSketch(paths: List<DrawingPath>, size: IntSize, paperStyle: PaperStyle, isSystemDark: Boolean): Bitmap {
+    val rawW = size.width.coerceAtLeast(1)
+    val rawH = size.height.coerceAtLeast(1)
+    val scale = minOf(1f, 1920f / maxOf(rawW, rawH))
+    val w = (rawW * scale).toInt().coerceAtLeast(1)
+    val h = (rawH * scale).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+        val canvas = android.graphics.Canvas(bitmap)
+
+        // 1. Draw Paper Background onto Bitmap
+        when (paperStyle) {
+            PaperStyle.BLANK -> {
+                canvas.drawColor(if (isSystemDark) android.graphics.Color.rgb(30, 31, 34) else android.graphics.Color.WHITE)
+            }
+            PaperStyle.BLACKBOARD -> {
+                canvas.drawColor(android.graphics.Color.rgb(20, 22, 26))
+            }
+            PaperStyle.DOTS, PaperStyle.LINES, PaperStyle.GRID -> {
+                canvas.drawColor(if (isSystemDark) android.graphics.Color.rgb(30, 31, 34) else android.graphics.Color.WHITE)
+                val linePaint = Paint().apply {
+                    isAntiAlias = true
+                    color = if (isSystemDark) android.graphics.Color.argb(40, 255, 255, 255) else android.graphics.Color.argb(40, 0, 0, 0)
+                    strokeWidth = 2f * scale
+                }
+                if (paperStyle == PaperStyle.LINES) {
+                    val step = KeepSketchHelper.calculateLineStep(60f, scale)
+                    var y = step
+                    while (y < h) {
+                        canvas.drawLine(0f, y, w.toFloat(), y, linePaint)
+                        y += step
+                    }
+                } else if (paperStyle == PaperStyle.GRID) {
+                    val step = KeepSketchHelper.calculateLineStep(50f, scale)
+                    var x = step
+                    while (x < w) {
+                        canvas.drawLine(x, 0f, x, h.toFloat(), linePaint)
+                        x += step
+                    }
+                    var y = step
+                    while (y < h) {
+                        canvas.drawLine(0f, y, w.toFloat(), y, linePaint)
+                        y += step
+                    }
+                } else if (paperStyle == PaperStyle.DOTS) {
+                    val step = KeepSketchHelper.calculateLineStep(40f, scale)
+                    var x = step
+                    while (x < w) {
+                        var y = step
+                        while (y < h) {
+                            canvas.drawCircle(x, y, (3f * scale).coerceAtLeast(1f), linePaint)
+                            y += step
+                        }
+                        x += step
+                    }
+                }
+            }
+        }
+
+        // 2. Draw Vector Strokes & Shapes onto Bitmap
+        val strokePaint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        for (item in paths) {
+            val alphaInt = KeepSketchHelper.coerceColorComponent(item.color.alpha * item.opacity)
+            val argb = android.graphics.Color.argb(
+                alphaInt,
+                KeepSketchHelper.coerceColorComponent(item.color.red),
+                KeepSketchHelper.coerceColorComponent(item.color.green),
+                KeepSketchHelper.coerceColorComponent(item.color.blue)
+            )
+            strokePaint.color = argb
+            strokePaint.strokeWidth = item.strokeWidth * scale
+
+            if (item.tool == DrawingTool.HIGHLIGHTER) {
+                strokePaint.strokeCap = Paint.Cap.SQUARE
+            } else {
+                strokePaint.strokeCap = Paint.Cap.ROUND
+            }
+
+            if (item.shapeType != null && item.startPoint != null && item.endPoint != null) {
+                val scaledStart = Offset(item.startPoint.x * scale, item.startPoint.y * scale)
+                val scaledEnd = Offset(item.endPoint.x * scale, item.endPoint.y * scale)
+                drawShapeOnAndroidCanvas(canvas, strokePaint, item.shapeType, scaledStart, scaledEnd)
+            } else if (item.points.size > 1) {
+                val aPath = AndroidPath()
+                aPath.moveTo(item.points[0].x * scale, item.points[0].y * scale)
+                for (i in 1 until item.points.size) {
+                    val p0 = item.points[i - 1]
+                    val p1 = item.points[i]
+                    val midX = ((p0.x + p1.x) / 2f) * scale
+                    val midY = ((p0.y + p1.y) / 2f) * scale
+                    aPath.quadTo(p0.x * scale, p0.y * scale, midX, midY)
+                }
+                val last = item.points.last()
+                aPath.lineTo(last.x * scale, last.y * scale)
+                canvas.drawPath(aPath, strokePaint)
+            } else if (item.points.size == 1) {
+                val pt = item.points[0]
+                val origStyle = strokePaint.style
+                strokePaint.style = Paint.Style.FILL
+                canvas.drawCircle(pt.x * scale, pt.y * scale, (item.strokeWidth * scale) / 2f, strokePaint)
+                strokePaint.style = origStyle
+            }
+        }
+        return bitmap
+    } catch (error: Throwable) {
+        bitmap.recycle()
+        throw error
     }
 }
 

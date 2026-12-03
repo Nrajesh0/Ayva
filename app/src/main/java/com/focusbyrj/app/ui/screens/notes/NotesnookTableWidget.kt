@@ -506,8 +506,11 @@ fun NotesnookTableEditorDialog(
 
     fun commitCurrentCell() {
         ensureGrid()
-        if (curRow in 0 until table.rows && curCol in 0 until table.cols) {
+        if (curRow in 0 until table.rows && curCol in 0 until table.cols &&
+            table.data[curRow][curCol] != activeText.text
+        ) {
             table.data[curRow][curCol] = activeText.text
+            onSaveAndCommit()
         }
     }
 
@@ -534,6 +537,7 @@ fun NotesnookTableEditorDialog(
         } else if (curRow > 0) {
             curRow -= 1
             curCol = table.cols - 1
+            onSaveAndCommit()
         }
     }
 
@@ -542,7 +546,6 @@ fun NotesnookTableEditorDialog(
     Dialog(
         onDismissRequest = {
             commitCurrentCell()
-            onSaveAndCommit()
             onDismiss()
         },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -587,7 +590,6 @@ fun NotesnookTableEditorDialog(
                     IconButton(
                         onClick = {
                             commitCurrentCell()
-                            onSaveAndCommit()
                             onDismiss()
                         },
                         modifier = Modifier.size(32.dp)
@@ -696,9 +698,7 @@ fun NotesnookTableEditorDialog(
                     value = activeText,
                     onValueChange = { newTfv ->
                         activeText = newTfv
-                        if (curRow in 0 until table.rows && curCol in 0 until table.cols) {
-                            table.data[curRow][curCol] = newTfv.text
-                        }
+                        commitCurrentCell()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -801,6 +801,7 @@ fun NotesnookTableEditorDialog(
                                 val nextW = (currentColWidth - 15).coerceIn(60, 400)
                                 while (table.columnWidths.size <= curCol) table.columnWidths.add(110)
                                 table.columnWidths[curCol] = nextW
+                                onSaveAndCommit()
                             },
                             modifier = Modifier.size(30.dp)
                         ) {
@@ -811,6 +812,7 @@ fun NotesnookTableEditorDialog(
                             onClick = {
                                 while (table.columnWidths.size <= curCol) table.columnWidths.add(110)
                                 table.columnWidths[curCol] = 110
+                                onSaveAndCommit()
                             }
                         ) {
                             Text("Reset", fontSize = 11.sp, color = textSecondary)
@@ -821,6 +823,7 @@ fun NotesnookTableEditorDialog(
                                 val nextW = (currentColWidth + 15).coerceIn(60, 400)
                                 while (table.columnWidths.size <= curCol) table.columnWidths.add(110)
                                 table.columnWidths[curCol] = nextW
+                                onSaveAndCommit()
                             },
                             modifier = Modifier.size(30.dp)
                         ) {
@@ -850,6 +853,7 @@ fun NotesnookTableEditorDialog(
                             table.data.add(newRow)
                             table.rows = table.data.size
                             curRow = table.rows - 1
+                            onSaveAndCommit()
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(8.dp),
@@ -869,6 +873,7 @@ fun NotesnookTableEditorDialog(
                             }
                             table.columnWidths.add(110)
                             curCol = table.cols - 1
+                            onSaveAndCommit()
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(8.dp),
@@ -895,6 +900,7 @@ fun NotesnookTableEditorDialog(
                                     table.data.removeAt(removeIdx)
                                     table.rows = table.data.size
                                     curRow = curRow.coerceAtMost(table.rows - 1)
+                                    onSaveAndCommit()
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -922,6 +928,7 @@ fun NotesnookTableEditorDialog(
                                     table.columnWidths.removeAt(removeCol)
                                 }
                                 curCol = curCol.coerceAtMost(table.cols - 1)
+                                onSaveAndCommit()
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp),

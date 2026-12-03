@@ -7,6 +7,7 @@
 
 package com.focusbyrj.app.widget
 
+import com.focusbyrj.app.ui.security.installOverlayTouchProtection
 import com.focusbyrj.app.ui.security.installScreenCaptureProtection
 
 import android.app.Activity
@@ -70,6 +71,8 @@ class NoteWidgetConfigureActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        installOverlayTouchProtection()
         installScreenCaptureProtection()
         setResult(RESULT_CANCELED)
 

@@ -76,7 +76,7 @@ object NotesnookFormattingHelper {
         val sel = tfv.selection
         val cursor = min(sel.start, sel.end).coerceIn(0, text.length)
 
-        val lineStart = text.lastIndexOf('\n', startIndex = max(0, cursor - 1)).let {
+        val lineStart = text.lastIndexOf('\n', startIndex = cursor - 1).let {
             if (it == -1) 0 else it + 1
         }
         val lineEnd = text.indexOf('\n', startIndex = cursor).let {
@@ -140,7 +140,7 @@ object NotesnookFormattingHelper {
         // Check if user inserted a newline `\n` at the cursor position
         if (newText.length == oldText.length + 1 && newSel.start == oldSel.start + 1 && newText.getOrNull(oldSel.start) == '\n') {
             val cursorBeforeEnter = oldSel.start
-            val lineStart = oldText.lastIndexOf('\n', startIndex = max(0, cursorBeforeEnter - 1)).let { if (it == -1) 0 else it + 1 }
+            val lineStart = oldText.lastIndexOf('\n', startIndex = cursorBeforeEnter - 1).let { if (it == -1) 0 else it + 1 }
             val lineEnd = cursorBeforeEnter
             val previousLine = oldText.substring(lineStart, lineEnd)
 
@@ -188,7 +188,7 @@ object NotesnookFormattingHelper {
             // Identify the line before previousLine to disambiguate Roman vs Alphabetical (e.g. H. -> I. vs IV. -> V.)
             val lineBeforePrevious = if (lineStart > 1) {
                 val prevEnd = lineStart - 1
-                val prevStart = oldText.lastIndexOf('\n', startIndex = max(0, prevEnd - 1)).let { if (it == -1) 0 else it + 1 }
+                val prevStart = oldText.lastIndexOf('\n', startIndex = prevEnd - 1).let { if (it == -1) 0 else it + 1 }
                 oldText.substring(prevStart, prevEnd).trim()
             } else ""
 
@@ -372,7 +372,7 @@ object NotesnookFormattingHelper {
         val sel = tfv.selection
         val cursor = min(sel.start, sel.end)
 
-        val lineStart = text.lastIndexOf('\n', startIndex = max(0, cursor - 1)).let {
+        val lineStart = text.lastIndexOf('\n', startIndex = cursor - 1).let {
             if (it == -1) 0 else it + 1
         }
         val lineEnd = text.indexOf('\n', startIndex = cursor).let {
@@ -415,7 +415,7 @@ object NotesnookFormattingHelper {
         val targetRange = if (minSel != maxSel) {
             Pair(minSel, maxSel)
         } else {
-            val lineStart = text.lastIndexOf('\n', startIndex = max(0, minSel - 1)).let { if (it == -1) 0 else it + 1 }
+            val lineStart = text.lastIndexOf('\n', startIndex = minSel - 1).let { if (it == -1) 0 else it + 1 }
             val lineEnd = text.indexOf('\n', startIndex = minSel).let { if (it == -1) text.length else it }
             Pair(lineStart, lineEnd)
         }

@@ -78,7 +78,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -156,15 +155,11 @@ fun KeepNoteCard(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val longPressTimeout = viewConfiguration.longPressTimeoutMillis
-                    var isLongPress = false
-                    val upOrCancel = try {
-                        withTimeout(longPressTimeout) {
-                            waitForUpOrCancellation()
-                        }
-                    } catch (e: Exception) {
-                        isLongPress = true
-                        null
+                    val outcome = withTimeoutOrNull(longPressTimeout) {
+                        Result.success(waitForUpOrCancellation())
                     }
+                    val isLongPress = outcome == null
+                    val upOrCancel = outcome?.getOrNull()
 
                     if (!isLongPress && upOrCancel != null) {
                         upOrCancel.consume()

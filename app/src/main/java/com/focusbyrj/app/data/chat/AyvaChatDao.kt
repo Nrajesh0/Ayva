@@ -34,6 +34,15 @@ interface AyvaChatDao {
     @Query("DELETE FROM ayva_chat_messages WHERE id = :id")
     suspend fun deleteMessage(id: String)
 
+    @Query("DELETE FROM ayva_chat_messages WHERE id IN (:ids)")
+    suspend fun deleteMessages(ids: List<String>)
+
+    @androidx.room.Transaction
+    suspend fun applyChanges(removed: List<String>, changed: List<AyvaChatMessageEntity>) {
+        removed.chunked(500).forEach { deleteMessages(it) }
+        if (changed.isNotEmpty()) insertMessages(changed)
+    }
+
     @Query("DELETE FROM ayva_chat_messages")
     suspend fun clearAllMessages()
 

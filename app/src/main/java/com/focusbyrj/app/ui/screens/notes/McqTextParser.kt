@@ -62,19 +62,20 @@ object McqTextParser {
         }
 
         private fun resolveAnswer(raw: String, opts: List<Pair<String, String>>, style: String): String {
-            val m = Regex("""^\(?([A-Da-d1-4])\)?[:.)]?\s*(.*)""").find(raw) ?: return raw
+            val m = answerReference.matchEntire(raw) ?: return raw
             val key = m.groupValues[1].uppercase()
             val rest = m.groupValues[2].trim()
-            val idx = when (key) { "A","1" -> 0; "B","2" -> 1; "C","3" -> 2; "D","4" -> 3; else -> -1 }
+            val exact = opts.indexOfFirst { it.first.equals(key, ignoreCase = true) }
+            val ordinal = key.single().let { if (it.isDigit()) it - '1' else it - 'A' }
+            val idx = if (exact >= 0) exact else ordinal
+            if (idx !in opts.indices) return raw
             val label = when {
-                idx < 0 -> "($key)"
                 style == "1234"  -> "${idx + 1}."
                 style == "ROMAN" -> "${toRoman(idx + 1)}."
                 else -> "${'A' + idx}."
             }
             return if (rest.isNotEmpty()) "$label $rest"
-            else if (idx in opts.indices) "$label ${opts[idx].second.trim().stripMarkdown()}"
-            else label
+            else "$label ${opts[idx].second.trim().stripMarkdown()}"
         }
 
         private fun toRoman(n: Int) = when (n) {
@@ -86,13 +87,16 @@ object McqTextParser {
     // Regex patterns
     // -------------------------------------------------------------------------
 
-    private val ANSWER_REGEX = Regex(
-        """(?im)(?:^|[\n\r]|[ \t]+)(?:ans(?:wer)?|correct(?:\s+(?:option|answer|ans))?|key|sol(?:ution)?|right(?:\s+(?:option|answer))?)[ \t]*[:=\-\u2013\u2014][ \t]*(.+?)[ \t]*$"""
+    private val answerReference = Regex(
+        """^\(?([A-Fa-f1-6])(?=$|[\s:.)])\)?[:.)]?[ \t]*(.*)$"""
     )
-    private val EXPLANATION_REGEX = Regex(
-        """(?im)(?:^|[\n\r]|[ \t]+)(?:exp(?:lanation)?|rationale|reason|note)[ \t]*[:=\-\u2013\u2014][ \t]*(.+)$""",
-        RegexOption.DOT_MATCHES_ALL
-    )
+    private val answerLabel = """(?:ans(?:wer)?|correct(?:[ \t]+(?:option|answer|ans))?|key|sol(?:ution)?|right(?:[ \t]+(?:option|answer))?)"""
+    private val explanationLabel = """(?:exp(?:lanation)?|rationale|reason|note)"""
+    private val separator = """[ \t]*[:=\-\u2013\u2014][ \t]*"""
+    private val answerLine = Regex("""(?im)^[ \t]*$answerLabel$separator(.+)[ \t]*$""")
+    private val explanationLine = Regex("""(?ims)^[ \t]*$explanationLabel$separator(.+)$""")
+    private val denseAnswer = Regex("""(?i)[ \t]+(?:ans(?:wer)?|correct[ \t]+answer)$separator""")
+    private val denseExplanation = Regex("""(?i)[ \t]+(?:exp(?:lanation)?|rationale)$separator""")
 
     // -------------------------------------------------------------------------
     // Public API
@@ -113,21 +117,35 @@ object McqTextParser {
         if (text.isEmpty()) return null
 
         var body = text.stripMarkdown()
-
-        // Extract explanation first (greediest match at end)
+        var answerText: String? = null
         var explanationText: String? = null
-        val expMatch = EXPLANATION_REGEX.find(body)
-        if (expMatch != null) {
-            explanationText = expMatch.groupValues[1].trim()
-            body = body.substring(0, expMatch.range.first).trim()
+
+        val markersBefore = collectMarkers(body)
+        if (markersBefore.size < 2) return null
+        val afterOptions = markersBefore.last().endIndex
+
+        val explanation = explanationLine.find(body, afterOptions)
+        if (explanation != null) {
+            explanationText = explanation.groupValues[1].trim()
+            body = body.substring(0, explanation.range.first).trimEnd()
         }
 
-        // Extract answer line
-        var answerText: String? = null
-        val ansMatch = ANSWER_REGEX.find(body)
-        if (ansMatch != null) {
-            answerText = ansMatch.groupValues[1].trim()
-            body = body.substring(0, ansMatch.range.first).trim()
+        val answer = answerLine.find(body, afterOptions)
+        if (answer != null) {
+            answerText = answer.groupValues[1].trim()
+            body = body.substring(0, answer.range.first).trimEnd()
+        } else {
+            for (candidate in denseAnswer.findAll(body, afterOptions)) {
+                val tail = body.substring(candidate.range.last + 1)
+                val explanationInTail = denseExplanation.find(tail)
+                val value = (explanationInTail?.let { tail.substring(0, it.range.first) } ?: tail).trim()
+                val reference = answerReference.matchEntire(value) ?: continue
+                if (reference.groupValues[2].isNotBlank()) continue
+                answerText = value
+                explanationText = explanationInTail?.let { tail.substring(it.range.last + 1).trim() } ?: explanationText
+                body = body.substring(0, candidate.range.first).trimEnd()
+                break
+            }
         }
 
         val markers = collectMarkers(body)

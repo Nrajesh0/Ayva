@@ -279,14 +279,16 @@ class Batch5SecurityAuditTest {
         )
         focusDb.taskDao().insertTask(task)
 
+        // Exercise restore, without allowing startup's 30-day purge to remove the fixture.
+        val deletedAt = System.currentTimeMillis() - 60_000L
         val note = NoteEntity(
             id = 402L,
             title = "Note with Font and DeletedAt",
             content = "Body",
             fontKey = "serif",
-            deletedAt = 1715000000000L,
+            deletedAt = deletedAt,
             isTrashed = true,
-            trashedAt = 1714000000000L
+            trashedAt = deletedAt - 60_000L
         )
         noteDb.noteDao().insertNote(note)
 
@@ -332,7 +334,7 @@ class Batch5SecurityAuditTest {
         val restoredNotes = noteDb.noteDao().getAllNotesList()
         assertEquals(1, restoredNotes.size)
         assertEquals("serif", restoredNotes.first().fontKey)
-        assertEquals(1715000000000L, restoredNotes.first().deletedAt)
+        assertEquals(deletedAt, restoredNotes.first().deletedAt)
 
         // Verify habit log
         val restoredLogs = focusDb.habitDao().getAllLogsSync()

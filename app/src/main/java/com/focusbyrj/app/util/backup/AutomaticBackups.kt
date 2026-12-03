@@ -71,6 +71,7 @@ internal object AutomaticBackups {
             SafBackupDestination(context, uri.toString()).probe()
             if (old.tree != uri.toString()) store.save(old.copy(tree = uri.toString(), enabled = false,
                 stream = UUID.randomUUID().toString(), nextDue = 0, lastSuccess = 0, lastFile = "", problem = "", detail = ""))
+            else if (old.problem == "DESTINATION") store.save(old.copy(problem = "", detail = "", nextDue = System.currentTimeMillis()))
         } catch (e: Exception) {
             if (old.tree != uri.toString()) runCatching { context.contentResolver.releasePersistableUriPermission(uri, flags) }
             throw e
@@ -167,8 +168,9 @@ internal object AutomaticBackups {
         var reason: BackupActivityLog.Reason? = null
         try {
             startForeground()
-            stage("KEY")
+            stage("BOOKKEEPING")
             store.save(config.copy(lastAttempt = now))
+            stage("KEY")
             store.key().use { key ->
                 stage("BOOKKEEPING")
                 store.repairBookkeeping()
@@ -254,6 +256,7 @@ internal object AutomaticBackups {
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) {
             outcome = BackupActivityLog.Outcome.RETRY_SCHEDULED
+            if (MaintenanceGate.isBusy || MaintenanceGate.recoveryRequired) return@edit false
             reason = BackupActivityLog.Reason.entries.firstOrNull { it.name == phase }
             val detail = when(phase) {
                 "SYSTEM" -> "Android could not start a long-running backup. Open Ayva and try Back up now. Existing backups were kept."

@@ -107,13 +107,16 @@ object NotesnookBlockManager {
     ): String {
         if (blocks.isEmpty() && !isArticle && subtitle.isBlank()) return ""
 
-        // If not article mode and single text block with no spans and no subtitle,
-        // serialize via standard RichTextEngine to keep maximum backward compatibility
+        // A single plain text block can use the legacy representation when it round-trips as text.
         if (!isArticle && subtitle.isBlank() && blocks.size == 1 && blocks[0] is NotesnookBlock.Text) {
             val textBlock = blocks[0] as NotesnookBlock.Text
-            if (textBlock.spans.isEmpty()) {
-                return textBlock.text
-            }
+            val text = textBlock.text
+            if (textBlock.spans.isEmpty() && BLOCKS_PREFIX !in text && ALT_BLOCKS_START !in text &&
+                TABLE_START !in text &&
+                (text.none { it in "#>*~=<`[" } || RichTextEngine.parse(text).let { (plain, spans) ->
+                    plain == text && spans.isEmpty()
+                })
+            ) return text
         }
 
         try {
@@ -277,9 +280,13 @@ object NotesnookBlockManager {
         }
 
         // Support alternative BLOCKS_START format
-        if (raw.contains(ALT_BLOCKS_START) && raw.contains(ALT_BLOCKS_END)) {
-            val startIdx = raw.indexOf(ALT_BLOCKS_START)
-            val endIdx = raw.indexOf(ALT_BLOCKS_END, startIdx + ALT_BLOCKS_START.length)
+        val alternate = raw.indexOf(ALT_BLOCKS_START)
+        val native = raw.indexOf(BLOCKS_PREFIX)
+        if (alternate >= 0 && (native < 0 || alternate < native)) {
+            val startIdx = alternate
+            val endIdx = com.focusbyrj.app.data.note.NoteContentFormat.endOfPayload(
+                raw, startIdx + ALT_BLOCKS_START.length, ALT_BLOCKS_END
+            )
             if (startIdx != -1 && endIdx != -1) {
                 val textBefore = raw.substring(0, startIdx).trim()
                 val textAfter = raw.substring(endIdx + ALT_BLOCKS_END.length).trim()

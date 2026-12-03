@@ -10,6 +10,11 @@ package com.focusbyrj.app.ui.screens.notes
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -982,6 +987,8 @@ fun NotesnookAttachmentWidget(
     noteTextColor: Color
 ) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var opening by remember(block.uri) { mutableStateOf(false) }
     val bg = if (isDark) Color(0xFF1E2128) else Color(0xFFF3F4F6)
     val borderCol = if (isDark) Color(0xFF2E3440) else Color(0xFFE5E7EB)
 
@@ -992,48 +999,49 @@ fun NotesnookAttachmentWidget(
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .border(1.dp, borderCol, RoundedCornerShape(8.dp))
-            .clickable {
-                try {
-                    val uri = Uri.parse(block.uri)
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        if (uri.scheme == "content" || uri.scheme == "http" || uri.scheme == "https") {
-                            setDataAndType(uri, "*/*")
-                        } else {
-                            val srcFile = File(block.uri)
-                            if (srcFile.exists()) {
-                                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                                ArticleExporterHelper.pruneStaleExportFiles(exportDir)
-                                val safeName = block.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty { srcFile.name }
-                                val baseName = safeName.substringBeforeLast('.', safeName)
-                                val ext = safeName.substringAfterLast('.', "")
-                                val exportFile = File(exportDir, ArticleExporterHelper.generateShareFileName(baseName, ext))
-                                require(com.focusbyrj.app.data.note.NoteMediaManager.isAllowedMediaFile(srcFile, context)) {
-                                    "Attachment is outside note media storage"
-                                }
-                                try {
-                                    val input = com.focusbyrj.app.util.crypto.EncryptedMediaStorage.openDecryptedInputStream(srcFile)
-                                        ?: throw java.io.IOException("Attachment could not be decrypted")
-                                    input.use { source -> exportFile.outputStream().use { source.copyTo(it) } }
-                                } catch (error: Exception) {
-                                    exportFile.delete()
-                                    throw error
-                                }
-                                val contentUri = androidx.core.content.FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    exportFile
-                                )
-                                val mimeType = android.webkit.MimeTypeMap.getSingleton()
-                                    .getMimeTypeFromExtension(exportFile.extension.lowercase()) ?: "*/*"
-                                setDataAndType(contentUri, mimeType)
-                            } else {
-                                setDataAndType(uri, "*/*")
+            .clickable(enabled = !opening) {
+                opening = true
+                scope.launch {
+                    var staged: File? = null
+                    var handedOff = false
+                    try {
+                        val incoming = Uri.parse(block.uri)
+                        val (uri, type) = if (incoming.scheme in listOf("content", "http", "https")) {
+                            incoming to "*/*"
+                        } else withContext(Dispatchers.IO) {
+                            val source = File(block.uri)
+                            require(source.isFile && com.focusbyrj.app.data.note.NoteMediaManager.isAllowedMediaFile(source, context)) {
+                                "Attachment is unavailable."
                             }
+                            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                            ArticleExporterHelper.pruneStaleExportFiles(exportDir)
+                            val safeName = block.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty { source.name }
+                            val exported = File(exportDir, ArticleExporterHelper.generateShareFileName(
+                                safeName.substringBeforeLast('.', safeName), safeName.substringAfterLast('.', "")
+                            ))
+                            staged = exported
+                            val input = com.focusbyrj.app.util.crypto.EncryptedMediaStorage.openDecryptedInputStream(source)
+                                ?: throw java.io.IOException("Attachment could not be decrypted")
+                            input.use { stream -> exported.outputStream().use { stream.copyTo(it) } }
+                            val mimeType = android.webkit.MimeTypeMap.getSingleton()
+                                .getMimeTypeFromExtension(exported.extension.lowercase()) ?: "*/*"
+                            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", exported) to mimeType
                         }
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, type)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Open attachment"))
+                        handedOff = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Could not open the attachment.", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { staged?.delete() }
+                        opening = false
                     }
-                    context.startActivity(Intent.createChooser(intent, "Open attachment"))
-                } catch (_: Exception) {}
+                }
             }
             .padding(12.dp)
             .testTag("attachment_block_${block.id}"),

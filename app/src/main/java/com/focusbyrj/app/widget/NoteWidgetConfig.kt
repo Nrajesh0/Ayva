@@ -111,6 +111,31 @@ data class NoteWidgetConfig(
 }
 
 object NoteWidgetConfigHelper {
+    internal suspend fun matchingNotes(
+        dao: com.focusbyrj.app.data.note.NoteDao,
+        config: NoteWidgetConfig
+    ): List<com.focusbyrj.app.data.note.NoteEntity> {
+        val stored = when (config.filterMode) {
+            NoteWidgetFilterMode.NOTES -> dao.getTextNotesSync()
+            NoteWidgetFilterMode.CHECKLISTS -> dao.getChecklistNotesSync()
+            NoteWidgetFilterMode.PINNED -> dao.getPinnedNotesSync()
+            NoteWidgetFilterMode.SPECIFIC -> listOfNotNull(config.specificNoteId?.let { dao.getNoteByIdSync(it) })
+            else -> dao.getAllActiveNotesSync()
+        }
+        val visible = stored.map { note ->
+            com.focusbyrj.app.ui.screens.notes.NotesViewModel.latestNotesCache[note.id]
+                ?.takeIf { it.updatedAt >= note.updatedAt } ?: note
+        }.filterNot { it.isArchived || it.isTrashed || com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(it) }
+        return when (config.sortBy) {
+            NoteWidgetSortBy.RECENTLY_UPDATED -> visible.sortedByDescending { it.updatedAt }
+            NoteWidgetSortBy.RECENTLY_CREATED -> visible.sortedByDescending { it.createdAt }
+            NoteWidgetSortBy.PINNED_FIRST -> visible.sortedWith(
+                compareByDescending<com.focusbyrj.app.data.note.NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt }
+            )
+            NoteWidgetSortBy.ALPHABETICAL -> visible.sortedBy { it.title.lowercase() }
+        }
+    }
+
     private const val PREFS_NAME = "note_widget_prefs"
     private const val KEY_THEME = "theme_"
     private const val KEY_ACCENT = "accent_"

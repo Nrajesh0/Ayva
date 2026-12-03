@@ -123,6 +123,25 @@ class ChatPersistenceConcurrencyTest {
         assertTrue(BubbleChatManager.awaitInitialized(context))
         assertEquals(listOf("after-clear"), db.chatDao().getAllMessagesSync().map { it.id })
     }
+    @Test fun restoredRowsOutsideTheVisibleWindowSurviveTheNextChatWrite() = runBlocking {
+        val restored = (1..75).map { message("restored-$it").copy(timestamp = it.toLong()) }
+        com.focusbyrj.app.util.backup.MaintenanceGate.exclusively {
+            db.chatDao().syncAllMessages(restored.map { it.toEntity() })
+            BubbleChatManager.reloadAfterRestore(context)
+        }
+        assertTrue(BubbleChatManager.awaitInitialized(context))
+        assertEquals(50, BubbleChatManager.messagesFlow.value.size)
+        BubbleChatManager.addMessage(context, message("after-restore"))
+        val visible = BubbleChatManager.messagesFlow.value
+        BubbleChatManager.applyMessageChanges(context, visible, visible.dropLast(1))
+        BubbleChatManager.addMessage(context, message("kept"))
+        assertTrue(BubbleChatManager.awaitInitialized(context))
+        assertEquals(restored.map { it.id } + "kept", db.chatDao().getAllMessagesSync().map { it.id })
+        BubbleChatManager.clearMessages(context)
+        assertTrue(BubbleChatManager.awaitInitialized(context))
+        assertTrue(db.chatDao().getAllMessagesSync().isEmpty())
+    }
+
     @Test fun restoreInvalidatesQueuedOldSnapshotsAndStaleEditorChanges() = runBlocking {
         val old = message("before-restore")
         BubbleChatManager.saveMessages(context, listOf(old))

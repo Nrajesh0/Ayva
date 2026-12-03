@@ -1,5 +1,6 @@
 package com.focusbyrj.app.ui.screens
 
+import com.focusbyrj.app.ui.theme.findActivity
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,21 +42,21 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
     val context = LocalContext.current
     // Backup & Restore State
     var showExportPasswordDialog by remember { mutableStateOf(false) }
-    var showRestorePasswordDialog by remember { mutableStateOf(false) }
+    var showRestorePasswordDialog by rememberSaveable { mutableStateOf(false) }
     val restore: RestoreBackupViewModel = viewModel()
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val isRestoring = restoreState.phase in setOf(RestorePhase.CHECKING, RestorePhase.APPLYING)
     var restoreAutomaticHint by remember { mutableStateOf(automaticRestore) }
     val backupRevision by com.focusbyrj.app.util.backup.AutomaticBackupStore.revision.collectAsStateWithLifecycle()
     val hasSavedRecoveryKey = remember(backupRevision) { com.focusbyrj.app.util.backup.AutomaticBackupStore(context).hasKey() }
-    var requireRecoveryFile by remember { mutableStateOf(false) }
+    var requireRecoveryFile by rememberSaveable { mutableStateOf(false) }
     var showExportVaultPin by remember { mutableStateOf(false) }
     var pendingPickerId by rememberSaveable { mutableStateOf<String?>(null) }
     val manual: ManualBackupViewModel = viewModel()
     val exportState by manual.state.collectAsStateWithLifecycle()
     val isPreparing = exportState.phase == ManualBackupPhase.PREPARING
     val isExporting = exportState.phase == ManualBackupPhase.SAVING
-    var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingRestoreUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val exportSuccessMetadata = exportState.takeIf { it.phase == ManualBackupPhase.SAVED }?.metadata
     val coroutineScope = rememberCoroutineScope()
 
@@ -85,8 +86,8 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, manual, restore) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                if ((context as? android.app.Activity)?.isChangingConfigurations != true) restore.onBackground()
+            if (event == Lifecycle.Event.ON_STOP && context.findActivity()?.isChangingConfigurations != true) {
+                restore.onBackground()
                 if (showExportVaultPin || showExportPasswordDialog) {
                     showExportVaultPin = false; showExportPasswordDialog = false
                     ArchiveVaultSecurity.lockVault()
@@ -98,8 +99,10 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            manual.onBackground()
-            if (showExportVaultPin || showExportPasswordDialog) ArchiveVaultSecurity.lockVault()
+            if (context.findActivity()?.isChangingConfigurations != true) {
+                manual.onBackground()
+                if (showExportVaultPin || showExportPasswordDialog) ArchiveVaultSecurity.lockVault()
+            }
         }
     }
 

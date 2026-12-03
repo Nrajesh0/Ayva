@@ -49,6 +49,19 @@ class NotesIntegrityRegressionTest {
         waitUntil { vm.editingState.value == null }
         assertEquals("First", runBlocking { dao.getNoteByIdSync(n.id)!!.content })
     }
+    @Test fun emptyEditMovesLastStoredContentToTrashOnClose() {
+        val note = open()
+        vm.updateEditorTitle("")
+        vm.updateEditorContent("")
+        Thread.sleep(450)
+        assertEquals(note, runBlocking { dao.getNoteByIdSync(note.id) })
+        vm.closeEditor()
+        waitUntil { vm.editingState.value == null }
+        val trashed = runBlocking { dao.getNoteByIdSync(note.id)!! }
+        assertTrue(trashed.isTrashed)
+        assertEquals(note.content, trashed.content)
+    }
+
     @Test fun trashIncludesLatestText() {
         val n = open()
         vm.updateEditorContent("Last edit")
@@ -97,6 +110,90 @@ class NotesIntegrityRegressionTest {
         val remapped = NoteMediaInventory.remapContent(content) { "new" }
         assertEquals(text + image.replace("old", "new"), remapped)
         com.focusbyrj.app.util.backup.BackupArchiveLimits.checkNoteContent(remapped)
+    }
+
+    @Test fun externalImageSurvivesDuplicationAndEncryptedBackup() {
+        val web = "https://example.org/image.png"
+        val provider = "content://external.provider/image/42"
+        val blocks = listOf(NotesnookBlock.Image(uri = web), NotesnookBlock.Image(uri = provider))
+        val content = NotesnookBlockManager.serialize(blocks)
+        val original = NoteEntity(id = 501, title = "External image", content = content)
+        runBlocking { dao.insertNote(original) }
+        vm.openExistingNote(original)
+        vm.duplicateCurrentNote()
+        waitUntil { vm.editingState.value?.originalId?.let { it != original.id } == true }
+        val duplicate = vm.editingState.value!!.originalId
+        assertEquals(content, runBlocking { dao.getNoteByIdSync(duplicate)!!.content })
+
+        val file = java.io.File(app.cacheDir, "external-image-roundtrip.ayva_backup")
+        try {
+            runBlocking {
+                val uri = android.net.Uri.fromFile(file)
+                com.focusbyrj.app.util.backup.BackupRestoreManager.createEncryptedBackup(app, uri, "Test backup password").getOrThrow()
+                com.focusbyrj.app.util.backup.BackupRestoreManager.restoreEncryptedBackup(
+                    app, uri, "Test backup password", cleanRestore = true
+                ).getOrThrow()
+                assertEquals(listOf(content, content), dao.getAllNotesList().filter { it.title.startsWith("External image") }.map { it.content })
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun literalFormattingAndMarkersSurviveSerializationAndInventory() {
+        val text = "# Heading typed literally\n**bold** \n<!--BLOCKS_START--> and <!--BLOCKS_END-->\n<!--NOTESNOOK_BLOCKS:"
+        val encoded = NotesnookBlockManager.serialize(listOf(NotesnookBlock.Text(text = text)))
+        assertEquals(text, (NotesnookBlockManager.parse(encoded).single() as NotesnookBlock.Text).text)
+        assertEquals(text, RichTextEngine.parse(encoded).first)
+        assertTrue(NoteMediaInventory.paths(NoteEntity(content = encoded)).isEmpty())
+        com.focusbyrj.app.util.backup.BackupArchiveLimits.checkNoteContent(encoded)
+        val alternate = """<!--BLOCKS_START-->[{"content":"Legacy text"}]<!--BLOCKS_END-->"""
+        assertTrue(NoteMediaInventory.paths(NoteEntity(content = alternate)).isEmpty())
+    }
+
+    @Test fun checklistTogglePreservesItemsAndProtectsArticle() {
+        val checked = ChecklistItem(id = "saved-item", text = "Check **literal** text", isChecked = true)
+        vm.openExistingNote(NoteEntity(isChecklist = true, checklistJson = ChecklistItem.listToJson(listOf(checked))))
+        vm.toggleChecklistMode()
+        vm.toggleChecklistMode()
+        assertEquals(listOf(checked), vm.editingState.value!!.checklistItems)
+
+        val article = NotesnookBlockManager.serialize(listOf(NotesnookBlock.Text(text = "Article body")), isArticle = true)
+        vm.openExistingNote(NoteEntity(content = article))
+        vm.toggleChecklistMode()
+        assertFalse(vm.editingState.value!!.isChecklist)
+        assertEquals(article, vm.editingState.value!!.content)
+    }
+
+    @Test fun firstEmptyLineCanBeFormattedAndLegacyChecklistActionsUseStableIds() = runBlocking {
+        val text = androidx.compose.ui.text.input.TextFieldValue("\nbody")
+        assertEquals("> \nbody", NotesnookFormattingHelper.applyLinePrefix(text, "> ").text)
+        assertEquals(text.text, NotesnookFormattingHelper.clearFormatting(text).text)
+        val note = NoteEntity(title = "Legacy", isChecklist = true, checklistJson = """[{"text":"Same"},{"text":"Same"}]""")
+        val id = dao.insertNote(note)
+        val items = dao.getNoteByIdSync(id)!!.getChecklistItems()
+        assertNotEquals(items[0].id, items[1].id)
+        assertNull(dao.editChecklistItem(id, "missing", remove = true))
+        val edited = dao.editChecklistItem(id, items[1].id, remove = false)!!
+        assertEquals(listOf(false, true), edited.getChecklistItems().map { it.isChecked })
+    }
+
+    @Test fun formattingTracksTheActualSelectionAndPreservesColor() {
+        val range = androidx.compose.ui.text.TextRange(0)
+        val heading = RichSpan(RichSpanType.HEADING_1, 0, 7)
+        val shifted = RichTextEngine.updateSpansOnTextChange(
+            "Heading", "\nHeading", listOf(heading), previousSelection = range,
+            currentSelection = androidx.compose.ui.text.TextRange(1)
+        )
+        assertEquals(listOf(heading.copy(start = 1, end = 8)), shifted)
+        val color = RichSpan(RichSpanType.TEXT_COLOR, 0, 1, "#f00000")
+        assertEquals(listOf(color), RichTextEngine.parse(RichTextEngine.serialize("a", listOf(color))).second)
+        val replacement = RichTextEngine.updateSpansOnTextChange(
+            "ABC", "AZC", emptyList(), pendingTypes = setOf(RichSpanType.BOLD),
+            previousSelection = androidx.compose.ui.text.TextRange(1, 2),
+            currentSelection = androidx.compose.ui.text.TextRange(2)
+        )
+        assertEquals(listOf(RichSpan(RichSpanType.BOLD, 1, 2)), replacement)
     }
 
     @Test fun fullCopyIncludesEntireCodeBlock() {

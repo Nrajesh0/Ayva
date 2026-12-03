@@ -7,11 +7,6 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -87,17 +82,6 @@ fun AudioPlayerCardCompact(
 ) {
     val durationMs = rememberAudioDuration(audioUri)
     val durationText = AudioMemoManager.formatDuration(durationMs)
-
-    val transition = rememberInfiniteTransition(label = "wave")
-    val waveScale by transition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "waveScale"
-    )
 
     Surface(
         shape = CircleShape,

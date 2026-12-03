@@ -7,6 +7,12 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
+import com.focusbyrj.app.ui.security.installOverlayTouchProtection
+import androidx.activity.compose.BackHandler
+import androidx.activity.viewModels
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.focusbyrj.app.util.backup.MaintenanceGate
 import com.focusbyrj.app.ui.security.installScreenCaptureProtection
 
 import android.content.Context
@@ -74,7 +80,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,9 +106,11 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 class ShareToNoteActivity : ComponentActivity() {
+    private val draft by viewModels<SharedNoteDraft>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installOverlayTouchProtection()
         installScreenCaptureProtection()
 
         val action = intent?.action
@@ -126,10 +133,11 @@ class ShareToNoteActivity : ComponentActivity() {
             return
         }
 
+        draft.initialize(parsed)
         setContent {
             FocusByRjTheme {
                 ShareToNoteOverlay(
-                    initialParsedNote = parsed,
+                    draft = draft,
                     onDismiss = { finish() },
                     onNoteSaved = { savedId, openInApp ->
                         if (openInApp) {
@@ -148,40 +156,80 @@ class ShareToNoteActivity : ComponentActivity() {
     }
 }
 
+internal class SharedNoteDraft : ViewModel() {
+    private var initialized = false
+    var title by mutableStateOf("")
+    var content by mutableStateOf("")
+    var isChecklist by mutableStateOf(false)
+    val checklistItems = mutableStateListOf<ChecklistItem>()
+    val imageUris = mutableStateListOf<Uri>()
+    var colorKey by mutableStateOf("default")
+    var saving by mutableStateOf(false)
+        private set
+    var saved by mutableStateOf<Pair<Long, Boolean>?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+
+    fun initialize(note: ParsedSharedNote) {
+        if (initialized) return
+        title = note.title
+        content = note.content
+        isChecklist = note.isChecklist
+        checklistItems.addAll(note.checklistItems)
+        imageUris.addAll(note.imageUris)
+        initialized = true
+    }
+
+    fun submit(context: Context, openInApp: Boolean) {
+        if (saving || saved != null) return
+        saving = true
+        val draftTitle = title
+        val draftContent = content
+        val asChecklist = isChecklist
+        val items = checklistItems.toList()
+        val images = imageUris.toList()
+        val selectedColor = colorKey
+        viewModelScope.launch {
+            try {
+                val id = withContext(Dispatchers.IO) {
+                    MaintenanceGate.shared {
+                        saveImportedNote(context.applicationContext, draftTitle, draftContent, asChecklist, items, images, selectedColor)
+                    }
+                }
+                saved = id to openInApp
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Import failed."
+            } finally {
+                saving = false
+            }
+        }
+    }
+}
+
 @Composable
-fun ShareToNoteOverlay(
-    initialParsedNote: ParsedSharedNote,
+internal fun ShareToNoteOverlay(
+    draft: SharedNoteDraft,
     onDismiss: () -> Unit,
     onNoteSaved: (savedId: Long, openInApp: Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var title by remember { mutableStateOf(initialParsedNote.title) }
-    var content by remember { mutableStateOf(initialParsedNote.content) }
-    var isChecklist by remember { mutableStateOf(initialParsedNote.isChecklist) }
-    val checklistItems = remember { mutableStateListOf<ChecklistItem>().apply { addAll(initialParsedNote.checklistItems) } }
-    val imageUris = remember { mutableStateListOf<Uri>().apply { addAll(initialParsedNote.imageUris) } }
-
-    var selectedColorKey by remember { mutableStateOf("default") }
+    var title by draft::title
+    var content by draft::content
+    var isChecklist by draft::isChecklist
+    var selectedColorKey by draft::colorKey
+    val checklistItems = draft.checklistItems
+    val imageUris = draft.imageUris
+    val isSaving = draft.saving
     var showColorPicker by remember { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
 
-    fun submit(open: Boolean) {
-        if (isSaving) return
-        isSaving = true
-        val items = checklistItems.toList()
-        val images = imageUris.toList()
-        scope.launch {
-            try {
-                val id = withContext(Dispatchers.IO) {
-                    saveImportedNote(context, title, content, isChecklist, items, images, selectedColorKey)
-                }
-                onNoteSaved(id, open)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { Toast.makeText(context, error.message ?: "Import failed.", Toast.LENGTH_LONG).show() }
-            finally { isSaving = false }
-        }
+    fun submit(open: Boolean) = draft.submit(context, open)
+    BackHandler(enabled = isSaving) {}
+    LaunchedEffect(draft.saved) { draft.saved?.let { (id, open) -> onNoteSaved(id, open) } }
+    LaunchedEffect(draft.error) {
+        draft.error?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+        draft.error = null
     }
 
     val colorTheme = KeepColorPalette.getColor(selectedColorKey)
@@ -197,7 +245,7 @@ fun ShareToNoteOverlay(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss
+                onClick = { if (!isSaving) onDismiss() }
             )
             .imePadding()
             .padding(16.dp),
@@ -263,7 +311,7 @@ fun ShareToNoteOverlay(
                     }
 
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { if (!isSaving) onDismiss() },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
@@ -489,7 +537,7 @@ fun ShareToNoteOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = onDismiss,
+                            onClick = { if (!isSaving) onDismiss() },
                             enabled = !isSaving
                         ) {
                             Text("Cancel", color = secondaryText)
@@ -590,8 +638,9 @@ private suspend fun saveImportedNote(
         updatedAt = System.currentTimeMillis()
     )
 
-    val db = NoteDatabase.getInstance(context)
-    val savedId = try { db.noteDao().insertNote(noteEntity) } catch (error: Exception) {
+    val savedId = try {
+        NoteDatabase.getInstance(context).noteDao().insertNote(noteEntity)
+    } catch (error: Exception) {
         com.focusbyrj.app.data.note.MediaRetirement.retire(localImagePaths.toSet())
         throw error
     }

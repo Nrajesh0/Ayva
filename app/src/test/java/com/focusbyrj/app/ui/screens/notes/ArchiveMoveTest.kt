@@ -335,6 +335,35 @@ class ArchiveMoveTest {
         assertEquals("Original draft", dao.getAllNotesList().single().content)
     }
 
+    @Test fun bothThePersistedAndMemoryDraftSurviveRecovery() = runBlocking {
+        assertTrue(ArchiveVaultSecurity.setPasscode(app, "123456"))
+        val key = ArchiveVaultSecurity.getActiveVaultSubKey()!!
+        val diskNote = VaultPayloadEncryptor.encryptNotePayload(
+            NoteEntity(title = "First recovery draft", content = "Kept on disk", isArchived = true), key
+        )
+        val diskFile = java.io.File(app.filesDir, "pending_vault_draft.enc")
+        val bytes = org.json.JSONObject().put("content", diskNote.content).put("title", diskNote.title)
+            .put("updatedAt", diskNote.updatedAt).put("createdAt", diskNote.createdAt).toString().toByteArray()
+        com.focusbyrj.app.util.crypto.EncryptedMediaStorage.writeEncryptedBytes(diskFile, bytes)
+        bytes.fill(0)
+        val original = NoteEntity(title = "Second note", content = "Saved version", isArchived = true)
+        val id = dao.insertNote(VaultPayloadEncryptor.encryptNotePayload(original, key))
+        try {
+            model.openExistingNote(dao.getNoteByIdSync(id)!!)
+            model.updateEditorContent("Kept in memory")
+            model.lockVault()
+            assertTrue(diskFile.exists())
+            assertTrue(model.verifyVaultPasscodeAsync("123456") is ArchiveVaultSecurity.VerifyResult.Success)
+            kotlinx.coroutines.withTimeout(10_000) {
+                while (dao.getAllNotesList().size != 3 || diskFile.exists()) kotlinx.coroutines.delay(20)
+            }
+            val bodies = dao.getAllNotesList().map {
+                (VaultPayloadEncryptor.tryDecryptNotePayload(it, key) as VaultPayloadEncryptor.DecryptionResult.Success).note.content
+            }
+            assertEquals(setOf("Kept on disk", "Kept in memory", "Saved version"), bodies.toSet())
+        } finally { key.fill(0) }
+    }
+
     @Test fun interruptedPinRemovalRecoversTheProtectedSnapshotAndNote() = runBlocking {
         val id = dao.insertNote(NoteEntity(title = "Protected", isArchived = true))
         assertTrue(ArchiveVaultSecurity.setPasscode(app, "123456"))
@@ -421,6 +450,31 @@ class ArchiveMoveTest {
         assertEquals(1, rows.size)
         val recovered = VaultPayloadEncryptor.tryDecryptNotePayload(rows.single()) as VaultPayloadEncryptor.DecryptionResult.Success
         assertEquals("Recover earlier draft", recovered.note.title)
+    }
+
+    @Test fun authenticatedRecoveryUpdatesUnchangedOriginalRevision() = runBlocking {
+        assertTrue(ArchiveVaultSecurity.setPasscode(app, "123456"))
+        val original = NoteEntity(id = 81050, title = "Private", content = "Previous", isArchived = true)
+        dao.insertNote(VaultPayloadEncryptor.encryptNotePayload(original, context = app))
+        val modified = VaultPayloadEncryptor.encryptNotePayload(original.copy(content = "Recovered edit"), context = app)
+        val data = org.json.JSONObject().put("id", original.id).put("title", modified.title)
+            .put("content", modified.content).put("isArchived", true).put("createdAt", original.createdAt)
+            .put("updatedAt", modified.updatedAt).put("baseRevision", original.updatedAt)
+            .put("lineage", com.focusbyrj.app.util.backup.DataSafetyManager.noteLineage(app))
+        val file = java.io.File(app.filesDir, "pending_vault_draft.enc")
+        com.focusbyrj.app.util.crypto.EncryptedMediaStorage.writeEncryptedBytes(file, data.toString().toByteArray())
+        ArchiveVaultSecurity.lockVault()
+        assertTrue(model.verifyVaultPasscode("123456") is ArchiveVaultSecurity.VerifyResult.Success)
+
+        val deadline = System.nanoTime() + 30_000_000_000L
+        while (file.exists() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertFalse(file.exists())
+        val stored = dao.getAllNotesList().single()
+        assertEquals(original.id, stored.id)
+        assertEquals("Recovered edit", VaultPayloadEncryptor.decryptNotePayload(stored).content)
     }
 
     @Test fun openingAnotherNoteCannotDiscardTheCurrentDraft() {

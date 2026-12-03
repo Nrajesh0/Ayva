@@ -121,6 +121,12 @@ object NoteImageHelper {
                 }
             }
 
+            // Bound the decoded pixel count before orientation or scaling can allocate another bitmap.
+            val decodePixelLimit = maxDim.toLong() * maxDim * 2
+            while ((origWidth / sampleSize).toLong() * (origHeight / sampleSize) > decodePixelLimit) {
+                sampleSize *= 2
+            }
+
             // 3. Decode bitmap with inSampleSize
             val decodeOptions = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
@@ -141,6 +147,11 @@ object NoteImageHelper {
                 ExifInterface.ORIENTATION_TRANSPOSE -> transformBitmap(nonNullRaw, 270f, true)
                 ExifInterface.ORIENTATION_TRANSVERSE -> transformBitmap(nonNullRaw, 90f, true)
                 else -> nonNullRaw
+            }
+
+            if (orientedBitmap !== rawBitmap) {
+                nonNullRaw.recycle()
+                rawBitmap = null
             }
 
             // Clamp max dimension to 1920 if sampleSize left it slightly larger

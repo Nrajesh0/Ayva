@@ -21,11 +21,12 @@ import com.focusbyrj.app.MainActivity
 import com.focusbyrj.app.R
 import com.focusbyrj.app.data.note.ChecklistItem
 import com.focusbyrj.app.data.note.NoteDatabase
-import com.focusbyrj.app.data.note.NoteEntity
-import com.focusbyrj.app.ui.screens.notes.NotesViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import com.focusbyrj.app.util.backup.MaintenanceGate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
@@ -62,11 +63,26 @@ class NoteWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        fun updateWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+        fun updateWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int): kotlinx.coroutines.Job {
             val appContext = context.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            return CoroutineScope(Dispatchers.IO).launch {
                 updateMutex.withLock {
-                    updateWidgetInternal(appContext, appWidgetManager, appWidgetId)
+                    while (true) {
+                        MaintenanceGate.busy.combine(MaintenanceGate.recoveryNeeded) { busy, recovery ->
+                            !busy && !recovery
+                        }.first { it }
+                        try {
+                            MaintenanceGate.shared { updateWidgetInternal(appContext, appWidgetManager, appWidgetId) }
+                            break
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (deferred: IllegalStateException) {
+                            if (!MaintenanceGate.isBusy && !MaintenanceGate.recoveryRequired) {
+                                android.util.Log.w("NoteWidget", "Could not refresh widget", deferred)
+                                break
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -78,62 +94,14 @@ class NoteWidgetProvider : AppWidgetProvider() {
                 val noteDao = NoteDatabase.getInstance(appContext).noteDao()
                 val isSystemDark = (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-                val rawNotes = if (config.filterMode == NoteWidgetFilterMode.SPECIFIC && config.specificNoteId != null) {
-                    val single = noteDao.getNoteByIdSync(config.specificNoteId!!)
-                    if (single != null && !single.isArchived && !single.isTrashed) {
-                        listOf(single)
-                    } else {
-                        emptyList()
-                    }
-                } else {
-                    when (config.filterMode) {
-                        NoteWidgetFilterMode.NOTES -> noteDao.getTextNotesSync()
-                        NoteWidgetFilterMode.CHECKLISTS -> noteDao.getChecklistNotesSync()
-                        NoteWidgetFilterMode.PINNED -> noteDao.getPinnedNotesSync()
-                        NoteWidgetFilterMode.SPECIFIC -> emptyList()
-                        else -> noteDao.getAllActiveNotesSync()
-                    }
-                }
-
-                // Apply configured sort order
-                val allMatchingNotes: List<NoteEntity> = when (config.sortBy) {
-                    NoteWidgetSortBy.RECENTLY_UPDATED -> rawNotes.sortedByDescending { it.updatedAt }
-                    NoteWidgetSortBy.RECENTLY_CREATED -> rawNotes.sortedByDescending { it.createdAt }
-                    NoteWidgetSortBy.PINNED_FIRST -> rawNotes.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt })
-                    NoteWidgetSortBy.ALPHABETICAL -> rawNotes.sortedBy { it.title.lowercase() }
-                }.filter { note ->
-                    val cached = NotesViewModel.latestNotesCache[note.id]
-                    if (cached != null && cached.updatedAt >= note.updatedAt) {
-                        !cached.isTrashed && !cached.isArchived
-                    } else {
-                        !note.isTrashed && !note.isArchived
-                    }
-                }
-
+                val allMatchingNotes = NoteWidgetConfigHelper.matchingNotes(noteDao, config)
                 val currentIndex = NoteWidgetConfigHelper.getCurrentIndex(context, appWidgetId)
                 val targetNoteId = NoteWidgetConfigHelper.getCurrentNoteId(context, appWidgetId)
-                val safeIndex: Int
-                val currentNote: NoteEntity?
-                if (allMatchingNotes.isNotEmpty()) {
-                    val foundIndex = if (targetNoteId != null) {
-                        allMatchingNotes.indexOfFirst { it.id == targetNoteId }
-                    } else -1
-
-                    safeIndex = if (foundIndex != -1) {
-                        foundIndex
-                    } else {
-                        (currentIndex.coerceAtLeast(0)) % allMatchingNotes.size
-                    }
-                    NoteWidgetConfigHelper.setCurrentIndex(context, appWidgetId, safeIndex)
-                    val rawNote = allMatchingNotes[safeIndex]
-                    NoteWidgetConfigHelper.setCurrentNoteId(context, appWidgetId, rawNote.id)
-                    val cached = NotesViewModel.latestNotesCache[rawNote.id]
-                    currentNote = if (cached != null && !cached.isTrashed && !cached.isArchived && cached.updatedAt >= rawNote.updatedAt) cached else rawNote
-                } else {
-                    safeIndex = 0
-                    NoteWidgetConfigHelper.setCurrentNoteId(context, appWidgetId, null)
-                    currentNote = null
+                val safeIndex = if (allMatchingNotes.isEmpty()) 0 else {
+                    allMatchingNotes.indexOfFirst { it.id == targetNoteId }.takeIf { it >= 0 }
+                        ?: currentIndex.coerceAtLeast(0) % allMatchingNotes.size
                 }
+                val currentNote = allMatchingNotes.getOrNull(safeIndex)
 
                 // Query runtime widget dimensions for responsive resizing
                 val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
@@ -409,7 +377,11 @@ class NoteWidgetProvider : AppWidgetProvider() {
 
                 // Settings may be saved while the database/bitmap work is in flight. The
                 // queued refresh will render those settings; never publish this older snapshot.
-                if (config != NoteWidgetConfigHelper.getConfig(context, appWidgetId)) return@runCatching
+                if (config != NoteWidgetConfigHelper.getConfig(context, appWidgetId) ||
+                    currentIndex != NoteWidgetConfigHelper.getCurrentIndex(context, appWidgetId) ||
+                    targetNoteId != NoteWidgetConfigHelper.getCurrentNoteId(context, appWidgetId)) return@runCatching
+                NoteWidgetConfigHelper.setCurrentIndex(context, appWidgetId, safeIndex)
+                NoteWidgetConfigHelper.setCurrentNoteId(context, appWidgetId, currentNote?.id)
                 appWidgetManager.updateAppWidget(appWidgetId, views)
                 kotlin.runCatching {
                     appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_note_list_view)
@@ -437,8 +409,14 @@ class NoteWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val updates = appWidgetIds.map { updateWidget(context, appWidgetManager, it) }
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { updates.forEach { it.join() } }
+            } finally {
+                pendingResult?.finish()
+            }
         }
     }
 

@@ -68,6 +68,36 @@ class PreReleaseDataSafetyTest {
         assertFalse(file.exists())
     }
 
+    @Test fun externalImageDoesNotBlockCleanupOfUnrelatedRetiredMedia() = runBlocking {
+        val file = image("retired-next-to-url.jpg")
+        val dao = db.noteDao()
+        val id = dao.insertNote(note(file))
+        dao.deleteNote(dao.getNoteByIdSync(id)!!)
+        dao.insertNote(NoteEntity(
+            imageUrisJson = """["content://external.provider/images/3"]""",
+            content = """<!--NOTESNOOK_BLOCKS:[{"type":"image","uri":"https://example.org/a.jpg"}]:BLOCKS_END-->"""
+        ))
+        nextProcess()
+        NoteMediaManager.cleanOrphanedMedia(app, dao)
+        assertFalse(file.exists())
+    }
+
+    @Test fun removingAnUnlockedPrivateNoteRetiresMediaFromItsStoredPayload() = runBlocking {
+        val file = image("private-retired.jpg")
+        val dao = db.noteDao()
+        val key = ByteArray(32) { 7 }
+        try {
+            val archived = note(file).copy(isArchived = true, isTrashed = true, trashedAt = System.currentTimeMillis())
+            val sealed = com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.encryptNotePayload(archived, key)
+            val id = dao.insertNote(sealed)
+            val stored = dao.getNoteByIdSync(id)!!
+            assertEquals(1, dao.deleteReviewed(id, stored.updatedAt, stored.trashedAt, stored.createdAt, key))
+            assertTrue(file.canonicalPath in MediaRetirement.candidates(app))
+        } finally {
+            key.fill(0)
+        }
+    }
+
     @Test fun newlySavedReferenceCannotBeDeletedByAnOlderSnapshot() = runBlocking {
         val file = image("shared.jpg")
         val real = db.noteDao()

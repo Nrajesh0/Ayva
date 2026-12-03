@@ -11,7 +11,7 @@ import java.util.UUID
 data class CustomCategory(val id: String, val name: String, val packages: Set<String>)
 
 object CustomCategoryManager {
-    private const val PREFS_NAME = "custom_categories_prefs"
+    internal const val PREFS_NAME = "custom_categories_prefs"
     private const val KEY_CATEGORIES = "categories"
     
     private var isInitialized = false
@@ -50,6 +50,14 @@ object CustomCategoryManager {
         val currentList = _categories.value.filter { it.id != id }
         _categories.value = currentList
         persist(context, currentList)
+    }
+
+    internal fun restore(context: Context, payload: JSONObject, replace: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val imported = parseCategories(payload.optString(KEY_CATEGORIES, "[]"))
+        val current = if (replace) emptyList() else parseCategories(prefs.getString(KEY_CATEGORIES, "[]").orEmpty())
+        val categories = (current + imported).associateBy { it.id }.values.toList()
+        persist(context, categories)
     }
 
     private fun persist(context: Context, list: List<CustomCategory>) {

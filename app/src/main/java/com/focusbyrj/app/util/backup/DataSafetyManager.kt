@@ -304,8 +304,15 @@ object DataSafetyManager {
                 checkNotNull(writePreOpSnapshot(context, noteDao, "auto_purge_30d_trash", focusDb)) {
                     "Safety snapshot failed; expired trash was retained."
                 }
-                val purgedNotes = expiredNotes.sumOf { note ->
-                    noteDao.purgeExpiredNote(note.id, note.trashedAt, note.updatedAt, cutoffMs)
+                val key = com.focusbyrj.app.data.note.ArchiveVaultSecurity.getActiveVaultSubKey()
+                val purgedNotes = try {
+                    expiredNotes.sumOf { note ->
+                        noteDao.purgeExpiredNote(note.id, note.trashedAt, note.updatedAt, cutoffMs).also { deleted ->
+                            if (deleted == 1) com.focusbyrj.app.data.note.MediaRetirement.beforeChange(note, null, key)
+                        }
+                    }
+                } finally {
+                    key?.fill(0)
                 }
                 val purgedTasks = taskDao?.let { dao ->
                     expiredTasks.sumOf { task ->
@@ -422,12 +429,16 @@ object DataSafetyManager {
             val root = JSONObject(readAtomically(file))
             val vaultEnabled = com.focusbyrj.app.data.note.ArchiveVaultSecurity.isEnabledForSnapshot(context, root.optString("vaultStatus"))
             val notes = root.optJSONArray("notes") ?: return@withContext false
+            val sameLineage = root.optString("noteLineage", "initial") == noteLineage(context)
             for (index in 0 until notes.length()) {
                 val row = notes.getJSONObject(index)
                 if (com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(NoteEntity(content = row.optString("content"))) || vaultEnabled && row.optBoolean("isArchived")) return@withContext true
-                val live = noteDao.getNoteByIdSync(row.optLong("id"))
-                if (live != null && (vaultEnabled && live.isArchived ||
-                        com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(live))) return@withContext true
+                if (sameLineage && !row.isNull("createdAt")) {
+                    val live = noteDao.getNoteByIdSync(row.optLong("id"))
+                    if (live != null && live.createdAt == row.optLong("createdAt") &&
+                        (vaultEnabled && live.isArchived ||
+                            com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(live))) return@withContext true
+                }
             }
             false
         }
@@ -508,10 +519,11 @@ object DataSafetyManager {
             require(!root.has("assistantPlanningRecovery")) { "This snapshot preserved damaged planning storage. Its encrypted recovery bytes were retained; choose a snapshot with readable plans before restoring." }
             val assistantPlanning = root.optJSONObject("assistantPlanning")
             if (focusDb != null) {
-                AssistantPlanningArchive.preflight(context, assistantPlanning, clean = assistantPlanning != null)
+                AssistantPlanningArchive.preflight(context, assistantPlanning, clean = false)
                 assistantRecovery = AssistantPlanningArchive.captureRecovery(context)
             }
             priorNotes = noteDao.getAllNotesList()
+            val otherLineage = root.optString("noteLineage", "initial") != noteLineage(context)
             var totalRestored = 0
 
             // 1. Restore Notes
@@ -549,9 +561,8 @@ object DataSafetyManager {
                     val vaultEnabled = com.focusbyrj.app.data.note.ArchiveVaultSecurity.isEnabledForSnapshot(context, root.optString("vaultStatus"))
                     for (original in restoredNotes) {
                         val occupying = noteDao.getNoteByIdSync(original.id)
-                        val otherLineage = root.optString("noteLineage", "initial") != noteLineage(context)
                         val snapshotNote = if (occupying != null && (occupying.createdAt != original.createdAt || otherLineage)) original.copy(id = 0L) else original
-                        val liveNote = occupying
+                        val liveNote = occupying.takeIf { snapshotNote.id != 0L }
                         val liveProtected = liveNote?.let {
                             vaultEnabled && it.isArchived || com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(it)
                         } == true
@@ -570,8 +581,8 @@ object DataSafetyManager {
                             "Unlock the Secret Archive Vault before restoring protected note ${snapshotNote.id}."
                         )
                         val plaintext = if (snapshotEncrypted) {
-                            when (val result = com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.tryDecryptNotePayload(snapshotNote, key)) {
-                                is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.Success -> result.note
+                            when (val result = com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.tryDecryptNotePayload(original, key)) {
+                                is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.Success -> result.note.copy(id = snapshotNote.id)
                                 else -> throw SecurityException(
                                     "Snapshot note ${snapshotNote.id} is encrypted with an unavailable or obsolete vault key ($result)."
                                 )
@@ -598,6 +609,8 @@ object DataSafetyManager {
             // 2. Restore FocusDatabase entities if provided atomically
             if (focusDb != null) {
                 focusDb.withTransaction {
+                    val taskIds = mutableMapOf<Long, Long>()
+                    val habitIds = mutableMapOf<Long, Long>()
                     // Tasks
                     val tasksArr = root.optJSONArray("tasks")
                     if (tasksArr != null && tasksArr.length() > 0) {
@@ -627,7 +640,18 @@ object DataSafetyManager {
                         }
                         com.focusbyrj.app.data.TaskPlanning.validateGraph(restoredTasks)
                         if (restoredTasks.isNotEmpty()) {
-                            focusDb.taskDao().insertTasks(restoredTasks)
+                            val dao = focusDb.taskDao()
+                            val occupied = if (otherLineage) dao.getAllTasksList().mapTo(hashSetOf()) { it.id } else emptySet()
+                            val inserted = restoredTasks.sortedBy { it.id == 0L || it.id in occupied }.map { task ->
+                                val id = dao.insertTask(if (task.id in occupied) task.copy(id = 0L) else task)
+                                if (task.id > 0L) taskIds[task.id] = id
+                                task.copy(id = id)
+                            }
+                            for (task in inserted) {
+                                if (task.planningJson.isNotEmpty()) {
+                                    dao.updateTask(task.copy(planningJson = com.focusbyrj.app.data.TaskPlanning.remap(task.planningJson, taskIds)))
+                                }
+                            }
                             totalRestored += restoredTasks.size
                             Log.i(TAG, "Restored ${restoredTasks.size} tasks from snapshot")
                         }
@@ -667,7 +691,15 @@ object DataSafetyManager {
                             )
                         }
                         if (restoredHabits.isNotEmpty()) {
-                            focusDb.habitDao().insertHabits(restoredHabits)
+                            val dao = focusDb.habitDao()
+                            val existing = dao.getAllHabitsSync().associateBy { it.id }
+                            val collisions = restoredHabits.filter { habit ->
+                                existing[habit.id]?.let { otherLineage || it.createdAt != habit.createdAt } == true
+                            }.mapTo(hashSetOf()) { it.id }
+                            for (habit in restoredHabits.sortedBy { it.id == 0L || it.id in collisions }) {
+                                val id = dao.insertHabit(if (habit.id in collisions) habit.copy(id = 0L) else habit)
+                                if (habit.id > 0L) habitIds[habit.id] = id
+                            }
                             totalRestored += restoredHabits.size
                             Log.i(TAG, "Restored ${restoredHabits.size} habits from snapshot")
                         }
@@ -691,8 +723,15 @@ object DataSafetyManager {
                             )
                         }
                         if (restoredLogs.isNotEmpty()) {
-                            restoredLogs.forEach { focusDb.habitDao().insertOrUpdateLog(it) }
-                            totalRestored += restoredLogs.size
+                            val dao = focusDb.habitDao()
+                            for (log in restoredLogs) {
+                                val habitId = habitIds[log.habitId] ?: log.habitId.takeIf {
+                                    !otherLineage && dao.getHabitById(it) != null
+                                } ?: continue
+                                val existing = dao.getLogForHabitAndDate(habitId, log.date)
+                                dao.insertOrUpdateLog(log.copy(id = existing?.id ?: 0L, habitId = habitId))
+                                totalRestored++
+                            }
                             Log.i(TAG, "Restored ${restoredLogs.size} habit logs from snapshot")
                         }
                     }
@@ -722,7 +761,11 @@ object DataSafetyManager {
                             )
                         }
                         if (restoredSchedules.isNotEmpty()) {
-                            focusDb.scheduleDao().insertSchedules(restoredSchedules)
+                            val dao = focusDb.scheduleDao()
+                            val occupied = if (otherLineage) dao.getAllSchedulesSync().mapTo(hashSetOf()) { it.id } else emptySet()
+                            for (schedule in restoredSchedules.sortedBy { it.id == 0 || it.id in occupied }) {
+                                dao.insertSchedule(if (schedule.id in occupied) schedule.copy(id = 0) else schedule)
+                            }
                             totalRestored += restoredSchedules.size
                             Log.i(TAG, "Restored ${restoredSchedules.size} schedules from snapshot")
                         }
@@ -748,16 +791,15 @@ object DataSafetyManager {
                             )
                         }
                         if (restoredRestrictions.isNotEmpty()) {
-                            focusDb.appRestrictionDao().insertRestrictions(restoredRestrictions)
-                            totalRestored += restoredRestrictions.size
+                            val dao = focusDb.appRestrictionDao()
+                            val insert = if (otherLineage) restoredRestrictions.filter { dao.getRestriction(it.packageName) == null }
+                                else restoredRestrictions
+                            if (insert.isNotEmpty()) dao.insertRestrictions(insert)
+                            totalRestored += insert.size
                             Log.i(TAG, "Restored ${restoredRestrictions.size} restrictions from snapshot")
                         }
                     }
-                    if (assistantPlanning != null) {
-                        val tasks = root.optJSONArray("tasks") ?: JSONArray()
-                        val ids = (0 until tasks.length()).map { tasks.getJSONObject(it).optLong("id", 0) }.filter { it > 0 }.associateWith { it }
-                        AssistantPlanningArchive.restore(context, assistantPlanning, ids, clean = true)
-                    } else AssistantPlanningArchive.restore(context, null, emptyMap(), clean = false)
+                    AssistantPlanningArchive.restore(context, assistantPlanning, taskIds, clean = false)
                 }
             }
 

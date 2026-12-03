@@ -7,11 +7,12 @@
 
 package com.focusbyrj.app.ui.screens.notes
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
@@ -119,7 +120,12 @@ object ArticleExporter {
                     sb.append(indent).append(bullet).append(" ").append(block.text).append("\n")
                 }
                 is NotesnookBlock.Image -> {
-                    sb.append("![").append(block.caption).append("](").append(block.uri).append(")\n\n")
+                    val remote = webImageUrl(block.uri)
+                    if (remote != null) {
+                        sb.append("![").append(block.caption).append("](<").append(remote).append(">)\n\n")
+                    } else {
+                        sb.append(block.caption.ifBlank { "[Image]" }).append("\n\n")
+                    }
                 }
                 else -> {}
             }
@@ -369,9 +375,12 @@ object ArticleExporter {
                     }
                     is NotesnookBlock.Image -> {
                         sb.append("<figure style=\"margin: 1.5em 0; text-align: center;\">\n")
-                        sb.append("  <img src=\"").append(sanitizeImageSrc(block.uri)).append("\" alt=\"")
-                            .append(escapeHtml(block.caption.ifBlank { "Image" }))
-                            .append("\" style=\"max-width: 100%; height: auto; border-radius: 8px;\" />\n")
+                        val remote = webImageUrl(block.uri)
+                        if (remote != null) {
+                            sb.append("  <img src=\"").append(escapeHtml(remote)).append("\" alt=\"")
+                                .append(escapeHtml(block.caption.ifBlank { "Image" }))
+                                .append("\" style=\"max-width: 100%; height: auto; border-radius: 8px;\" />\n")
+                        } else if (block.caption.isBlank()) sb.append("  <p>[Image]</p>\n")
                         if (block.caption.isNotBlank()) {
                             sb.append("  <figcaption style=\"font-size: 0.85em; color: #64748b; margin-top: 6px;\">")
                                 .append(escapeHtml(block.caption)).append("</figcaption>\n")
@@ -500,19 +509,12 @@ object ArticleExporter {
         return escapeHtml(trimmed)
     }
 
-    private fun sanitizeImageSrc(url: String?): String {
-        if (url.isNullOrBlank()) return ""
-        val trimmed = url.trim()
-        val lower = trimmed.lowercase(Locale.ROOT)
-        if (lower.startsWith("javascript:") ||
-            lower.startsWith("vbscript:") ||
-            lower.startsWith("data:text/") ||
-            lower.startsWith("data:image/svg+xml") ||
-            lower.startsWith("blob:")
-        ) {
-            return ""
+    private fun webImageUrl(url: String): String? {
+        val uri = url.trim()
+        return uri.takeIf {
+            (it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)) &&
+                it.none { char -> char <= ' ' || char == '<' || char == '>' || char == '\\' }
         }
-        return escapeHtml(trimmed)
     }
 
     fun generateExportBytes(
@@ -614,7 +616,7 @@ object ArticleExporter {
         return ArticleExporterHelper.sanitizeFileName(title, extension)
     }
 
-    fun shareExportedFile(
+    suspend fun shareExportedFile(
         context: Context,
         format: ExportFormat,
         title: String,
@@ -625,48 +627,50 @@ object ArticleExporter {
         checklistItems: List<ChecklistItem> = emptyList()
     ) {
         try {
-            val bytes = generateExportBytes(
-                format = format,
-                title = title,
-                blocks = blocks,
-                fallbackContent = fallbackContent,
-                labels = labels,
-                isChecklist = isChecklist,
-                checklistItems = checklistItems
-            )
+            val uri = withContext(Dispatchers.IO) {
+                val bytes = generateExportBytes(
+                    format = format,
+                    title = title,
+                    blocks = blocks,
+                    fallbackContent = fallbackContent,
+                    labels = labels,
+                    isChecklist = isChecklist,
+                    checklistItems = checklistItems
+                )
 
-            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            ArticleExporterHelper.pruneStaleExportFiles(exportDir)
+                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                ArticleExporterHelper.pruneStaleExportFiles(exportDir)
 
-            val fileName = ArticleExporterHelper.generateShareFileName(title, format.fileExtension)
-            val file = File(exportDir, fileName)
-            FileOutputStream(file).use { it.write(bytes) }
+                val fileName = ArticleExporterHelper.generateShareFileName(title, format.fileExtension)
+                val file = File(exportDir, fileName)
+                FileOutputStream(file).use { it.write(bytes) }
 
-            val uri: Uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+
+            }
 
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = format.mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Exported Note" })
-                if (!format.isBinary) {
-                    putExtra(Intent.EXTRA_TEXT, String(bytes, StandardCharsets.UTF_8))
-                }
+                putExtra(Intent.EXTRA_SUBJECT, title.take(200).ifBlank { "Exported Note" })
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
             val chooser = Intent.createChooser(shareIntent, "Share ${format.displayName}")
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(chooser)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Toast.makeText(context, "Export error: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun saveToDownloads(
+    suspend fun saveToDownloads(
         context: Context,
         format: ExportFormat,
         title: String,
@@ -675,50 +679,34 @@ object ArticleExporter {
         labels: List<String> = emptyList(),
         isChecklist: Boolean = false,
         checklistItems: List<ChecklistItem> = emptyList()
-    ): Boolean {
-        return try {
-            val bytes = generateExportBytes(
-                format = format,
-                title = title,
-                blocks = blocks,
-                fallbackContent = fallbackContent,
-                labels = labels,
-                isChecklist = isChecklist,
-                checklistItems = checklistItems
-            )
-            val fileName = sanitizeFileName(title, format.fileExtension)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val contentValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, format.mimeType)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FocusNotes")
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-                if (uri != null) {
-                    try {
-                        checkNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
-                    } catch (error: Exception) {
-                        resolver.delete(uri, null, null)
-                        throw error
-                    }
-                    Toast.makeText(context, "Saved to Downloads/FocusNotes/$fileName", Toast.LENGTH_LONG).show()
-                    true
-                } else {
-                    false
-                }
-            } else {
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val appDir = File(downloadsDir, "FocusNotes").apply { mkdirs() }
-                val targetFile = File(appDir, fileName)
-                FileOutputStream(targetFile).use { it.write(bytes) }
-                Toast.makeText(context, "Saved to Downloads/FocusNotes/$fileName", Toast.LENGTH_LONG).show()
-                true
+    ): Boolean = try {
+        val fileName = withContext(Dispatchers.IO) {
+            val bytes = generateExportBytes(format, title, blocks, fallbackContent, labels, isChecklist, checklistItems)
+            val name = sanitizeFileName(title, format.fileExtension)
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, format.mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FocusNotes")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-        } catch (e: Exception) {
-            Toast.makeText(context, "Save error: ${e.message}", Toast.LENGTH_LONG).show()
-            false
+            val resolver = context.contentResolver
+            val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues))
+            try {
+                checkNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
+                val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, publish, null, null) == 1)
+            } catch (error: Exception) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+            name
         }
+        Toast.makeText(context, "Saved to Downloads/FocusNotes/$fileName", Toast.LENGTH_LONG).show()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Toast.makeText(context, "Could not export this document.", Toast.LENGTH_LONG).show()
+        false
     }
 }

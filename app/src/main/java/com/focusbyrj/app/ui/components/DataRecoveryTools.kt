@@ -110,15 +110,21 @@ import java.io.File
                 Text("Recovery key", style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !busy, onClick = { runCatching { keyPicker.launch(arrayOf("*/*")) }.onFailure { result = "No file picker is available." } }) { Text("Import") }
             }
-            Text("The file is read only. No data is restored.", style = MaterialTheme.typography.bodySmall) }
+            Text("The file is read only. No data is restored.", style = MaterialTheme.typography.bodySmall)
+            result?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
     }, confirmButton = { TextButton(enabled = !busy && password.isNotBlank(), onClick = {
         val parsed = runCatching { if (recoveryKeyMode) BackupRecoveryKey.parse(password).use { it.credential() } else password }
         if (parsed.isFailure) { result = parsed.exceptionOrNull()?.message; return@TextButton }
-        val secret = parsed.getOrThrow(); password = ""; busy = true
+        val secret = parsed.getOrThrow(); password = ""; busy = true; result = null
         scope.launch {
-            try { val report = BackupRestoreManager.verifyEncryptedBackup(context, uri, secret)
-                result = report.fold({ it }, { "Verification failed: ${it.message}. No saved data changed." })
-            } finally { source = null; busy = false; inventory() }
+            try {
+                val report = BackupRestoreManager.verifyEncryptedBackup(context, uri, secret)
+                result = report.fold(
+                    onSuccess = { source = null; it },
+                    onFailure = { "Verification failed: ${it.message}. No saved data changed." }
+                )
+            } finally { busy = false; inventory() }
         }
     }) { Text(if (busy) "Checking…" else "Verify") } }, dismissButton = { TextButton(enabled = !busy, onClick = { source = null; password = "" }) { Text("Cancel") } }) }
     if (cleanup) AlertDialog(onDismissRequest = { cleanup = false }, title = { Text("Clean expired exports?") }, text = { Text("Only temporary shared exports older than the app's expiry period will be removed. Recent shares, attachments, drafts, and backups are kept.") }, confirmButton = {

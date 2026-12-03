@@ -189,7 +189,7 @@ internal class RestoreBackupViewModel(
     }
 
     fun cancel(message: String? = null) {
-        if (message == null || mutable.value.phase in setOf(RestorePhase.SUCCESS, RestorePhase.ERROR)) runCatching { com.focusbyrj.app.util.backup.RestoreNotice.acknowledge(getApplication()) }
+        if (mutable.value.phase != RestorePhase.APPLYING) runCatching { com.focusbyrj.app.util.backup.RestoreNotice.acknowledge(getApplication()) }
         reset()
         mutable.value = RestoreState(if (message == null) RestorePhase.IDLE else RestorePhase.ERROR, message = message)
     }

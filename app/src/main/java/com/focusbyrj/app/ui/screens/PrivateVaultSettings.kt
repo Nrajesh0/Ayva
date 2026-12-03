@@ -79,9 +79,12 @@ private fun PrivateVaultSettingsPanel(viewModel: NotesViewModel) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     fun exportPhrase() {
-        val words = viewModel.getOrConfigureRecoveryPhrase()
-        if (words != null) phrase = words
-        else Toast.makeText(context, "Unlock the vault to view its recovery phrase.", Toast.LENGTH_LONG).show()
+        credentialScope.launch {
+            val words = viewModel.getOrConfigureRecoveryPhrase()
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+            if (words != null && !ArchiveVaultSecurity.isVaultLocked(context)) phrase = words
+            else Toast.makeText(context, "Unlock the vault to view its recovery phrase.", Toast.LENGTH_LONG).show()
+        }
     }
     SettingsMenuSectionHeader("PASSCODE & ACCESS")
     SettingsMenuRow(Icons.Default.Lock, "Vault PIN", Modifier.settingsSearchTarget("vault.pin")) {
@@ -144,10 +147,10 @@ private fun PrivateVaultSettingsPanel(viewModel: NotesViewModel) {
                 else Toast.makeText(context, "The vault PIN could not be saved. Your existing data is unchanged.", Toast.LENGTH_LONG).show()
             }
         })
-    if (changePin) ArchiveVaultChangePasscodeDialog(onDismiss = { changePin = false },
+    if (changePin) ArchiveVaultChangePasscodeDialog(onDismiss = { changePin = false; viewModel.lockVault(); refresh() },
         onVerifyCurrentPin = viewModel::verifyVaultPasscodeAsync, onSaveNewPin = { viewModel.setVaultPasscode(it, isPhraseBackedUp = backedUp) },
         onSuccess = { changePin = false; refresh() })
-    if (disable) ArchiveVaultDisableConfirmDialog(onDismiss = { disable = false },
+    if (disable) ArchiveVaultDisableConfirmDialog(onDismiss = { disable = false; viewModel.lockVault(); refresh() },
         onVerifyCurrentPin = viewModel::verifyVaultPasscodeAsync, onDisableConfirmed = {
             credentialScope.launch {
                 if (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { viewModel.disableVaultPasscode() }) { disable = false; refresh() }

@@ -581,7 +581,7 @@ fun ChatInterface() {
                 drillSaveError = null
             }
             val projected = if (persistedGeneration.get() == generation)
-                BubbleChatManager.mergeChanges(persistedFlowMessages, persistedBaseline.get(), local)
+                BubbleChatManager.mergeChanges(persistedFlowMessages, persistedBaseline.get(), local).takeLast(50)
                 else persistedFlowMessages
             persistedBaseline.set(persistedFlowMessages)
             persistedGeneration.set(generation)

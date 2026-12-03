@@ -73,6 +73,14 @@ class McqTextParserTest {
     }
 
     @Test
+    fun keepsNotesInsideOptionsAndResolvesSixthAnswer() {
+        val parsed = McqTextParser.parse("Which option is correct? A) A note: one B) B reason: two C) three D) four E) five F) six\nAnswer: F")!!
+        assertEquals("A note: one", parsed.options[0].second)
+        assertEquals("B reason: two", parsed.options[1].second)
+        assertTrue(parsed.toFormattedText().contains("Answer: F. six"))
+    }
+
+    @Test
     fun testRegularTextIsNotMcq() {
         val input = "Today I went to the store and bought apples and oranges. Meeting at 4pm."
         assertFalse(McqTextParser.isLikelyMcq(input))

@@ -69,7 +69,8 @@ fun ZoomableImagePager(
     imageUris: List<String>,
     initialUri: String,
     onDismiss: () -> Unit,
-    bottomInset: Dp = 0.dp
+    bottomInset: Dp = 0.dp,
+    privateImages: Boolean = false
 ) {
     val initialPage = remember(initialUri, imageUris) {
         imageUris.indexOf(initialUri).coerceAtLeast(0)
@@ -176,6 +177,12 @@ fun ZoomableImagePager(
                     androidx.compose.runtime.key(attempt) { coil.compose.AsyncImage(
                         model = coil.request.ImageRequest.Builder(LocalContext.current)
                             .data(uri)
+                            .apply {
+                                if (privateImages) {
+                                    memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                    diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                                }
+                            }
                             .crossfade(true)
                             .build(),
                         onError = { failed = true },
@@ -228,6 +235,12 @@ fun ZoomableImagePager(
                             coil.compose.AsyncImage(
                                 model = coil.request.ImageRequest.Builder(LocalContext.current)
                                     .data(if (uri.startsWith("/")) com.focusbyrj.app.util.crypto.NoteThumbnail(java.io.File(uri)) else uri)
+                                    .apply {
+                                        if (privateImages) {
+                                            memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                            diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                                        }
+                                    }
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = "Thumbnail ${index + 1}",

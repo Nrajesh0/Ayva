@@ -46,8 +46,8 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     var vaultAuthorized by remember { mutableStateOf(false) }
     var vaultConfigured by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
-    var keyExportConsent by remember { mutableStateOf(false) }
-    var authorizeWithExport by remember { mutableStateOf(false) }
+    var keyExportConsent by rememberSaveable { mutableStateOf(false) }
+    var authorizeWithExport by rememberSaveable { mutableStateOf(false) }
     var count by remember { mutableIntStateOf(0) }
     var recentBackups by remember { mutableStateOf<List<ManagedBackup>>(emptyList()) }
     var showBackups by remember { mutableStateOf(false) }

@@ -80,30 +80,13 @@ data class NoteEntity(
     }
     fun getChecklistItems(): List<ChecklistItem> {
         if (!isChecklist || checklistJson.isBlank()) return emptyList()
-        val list = mutableListOf<ChecklistItem>()
-        try {
-            val jsonArray = JSONArray(checklistJson)
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.optJSONObject(i) ?: continue
-                list.add(
-                    ChecklistItem(
-                        id = obj.optString("id", UUID.randomUUID().toString()),
-                        text = obj.optString("text", ""),
-                        isChecked = obj.optBoolean("isChecked", false)
-                    )
-                )
-            }
+        return try {
+            ChecklistItem.parseList(checklistJson)
         } catch (_: Exception) {
-            // Fallback: parse lines from content if json corrupted
-            if (content.isNotBlank()) {
-                content.lines().forEach { line ->
-                    if (line.isNotBlank()) {
-                        list.add(ChecklistItem(text = line, isChecked = false))
-                    }
-                }
+            content.lines().mapIndexedNotNull { index, line ->
+                if (line.isBlank()) null else ChecklistItem(id = ChecklistItem.legacyId(index, line), text = line)
             }
         }
-        return list
     }
 
     fun getLabels(): List<String> {
@@ -200,23 +183,23 @@ data class ChecklistItem(
             return jsonArray.toString()
         }
 
-        fun listFromJson(json: String): List<ChecklistItem> {
-            if (json.isBlank()) return emptyList()
-            val list = mutableListOf<ChecklistItem>()
-            try {
-                val jsonArray = JSONArray(json)
-                for (i in 0 until jsonArray.length()) {
-                    val obj = jsonArray.optJSONObject(i) ?: continue
-                    list.add(
-                        ChecklistItem(
-                            id = obj.optString("id", UUID.randomUUID().toString()),
-                            text = obj.optString("text", ""),
-                            isChecked = obj.optBoolean("isChecked", false)
-                        )
-                    )
-                }
-            } catch (_: Exception) {}
-            return list
+        internal fun legacyId(index: Int, text: String): String =
+            UUID.nameUUIDFromBytes("$index:$text".toByteArray(Charsets.UTF_8)).toString()
+
+        internal fun parseList(json: String): List<ChecklistItem> {
+            val array = JSONArray(json)
+            return (0 until array.length()).mapNotNull { index ->
+                val obj = array.optJSONObject(index) ?: return@mapNotNull null
+                val text = obj.optString("text", "")
+                ChecklistItem(
+                    id = obj.optString("id", "").ifBlank { legacyId(index, text) },
+                    text = text,
+                    isChecked = obj.optBoolean("isChecked", false)
+                )
+            }
         }
+
+        fun listFromJson(json: String): List<ChecklistItem> =
+            try { parseList(json) } catch (_: Exception) { emptyList() }
     }
 }

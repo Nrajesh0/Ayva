@@ -93,7 +93,8 @@ object KeepNoteShareParser {
                 }
             }
 
-            val imageUris = extractImageUris(intent)
+            val hasSharedText = !rawText.isNullOrBlank() && intent.type?.startsWith("text/", ignoreCase = true) == true
+            val imageUris = extractImageUris(intent, ignoreInvalidClipUris = hasSharedText)
 
             parseContent(rawSubject, rawText, imageUris)
         } catch (error: Exception) {
@@ -101,7 +102,7 @@ object KeepNoteShareParser {
         }
     }
 
-    fun extractImageUris(intent: Intent): List<Uri> {
+    fun extractImageUris(intent: Intent, ignoreInvalidClipUris: Boolean = false): List<Uri> {
         val uris = mutableListOf<Uri>()
 
         // 1. Single stream
@@ -129,7 +130,7 @@ object KeepNoteShareParser {
             intent.clipData?.let { clipData ->
                 for (i in 0 until clipData.itemCount) {
                     clipData.getItemAt(i).uri?.let { uri ->
-                        if (!uris.contains(uri)) {
+                        if (!uris.contains(uri) && (!ignoreInvalidClipUris || isSafeShareUri(uri))) {
                             uris.add(uri)
                         }
                     }

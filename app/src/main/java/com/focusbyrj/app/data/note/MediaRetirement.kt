@@ -39,17 +39,15 @@ internal object MediaRetirement {
     }
 
     /** Persist before changing the row. A failed row change leaves references that prevent deletion. */
-    fun beforeChange(previous: NoteEntity?, next: NoteEntity?) {
-        // DAO writes can run while the vault's credential monitor is held by a
-        // caller on another thread. Never acquire that monitor inside a DB write.
-        // Opaque payloads cannot prove retirement and are conservatively retained.
-        if ((previous != null && VaultPayloadEncryptor.isVaultEncrypted(previous)) ||
-            (next != null && VaultPayloadEncryptor.isVaultEncrypted(next))) return
-        if (previous == null) { next?.let(::protect); return }
-        next?.let(::protect)
+    fun beforeChange(previous: NoteEntity?, next: NoteEntity?, vaultKey: ByteArray? = null) {
+        // A caller can pass a key it already owns. DAO writes must never acquire the credential monitor.
+        if (vaultKey == null && (previous?.let(VaultPayloadEncryptor::isVaultEncrypted) == true ||
+                next?.let(VaultPayloadEncryptor::isVaultEncrypted) == true)) return
         try {
-            val old = references(previous)
-            val retained = next?.let(::references).orEmpty()
+            val retained = next?.let { references(it, vaultKey) }.orEmpty()
+            retained.forEach { protect(File(it)) }
+            if (previous == null) return
+            val old = references(previous, vaultKey)
             if (next != null) old.forEach { protect(File(it)) } // Undo can still refer to removed media.
             retire(old - retained)
         } catch (_: Exception) {

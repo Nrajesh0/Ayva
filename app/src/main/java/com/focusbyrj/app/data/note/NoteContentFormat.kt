@@ -14,6 +14,24 @@ internal object NoteContentFormat {
     const val ALT_BLOCKS_START = "<!--BLOCKS_START-->"
     const val ALT_BLOCKS_END = "<!--BLOCKS_END-->"
 
+    data class Payload(val start: Int, val end: Int, val isNative: Boolean)
+
+    fun payloads(content: String): Sequence<Payload> = sequence {
+        var offset = 0
+        while (offset < content.length) {
+            val native = content.indexOf(BLOCKS_PREFIX, offset)
+            val alternate = content.indexOf(ALT_BLOCKS_START, offset)
+            if (native < 0 && alternate < 0) break
+            val useNative = native >= 0 && (alternate < 0 || native < alternate)
+            val start = if (useNative) native + BLOCKS_PREFIX.length else alternate + ALT_BLOCKS_START.length
+            val suffix = if (useNative) BLOCKS_SUFFIX else ALT_BLOCKS_END
+            val end = endOfPayload(content, start, suffix)
+            require(end >= start) { "Incomplete note block metadata" }
+            offset = end + if (content.startsWith(suffix, end)) suffix.length else 3
+            yield(Payload(start, end, useNative))
+        }
+    }
+
     /** A marker inside a quoted block value is ordinary note text. */
     fun endOfPayload(content: String, from: Int, suffix: String = BLOCKS_SUFFIX): Int {
         var quoted = false

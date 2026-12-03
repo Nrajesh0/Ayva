@@ -2,6 +2,8 @@ package com.focusbyrj.app.util.backup
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,7 +20,7 @@ internal object MaintenanceGate {
     val isBusy: Boolean
         get() = _busy.value
 
-    private var writers = 0
+    private val writers = kotlinx.coroutines.flow.MutableStateFlow(0)
     private val _recoveryNeeded = kotlinx.coroutines.flow.MutableStateFlow(false)
     val recoveryNeeded: kotlinx.coroutines.flow.StateFlow<Boolean> = _recoveryNeeded
     val recoveryRequired: Boolean
@@ -47,7 +49,7 @@ internal object MaintenanceGate {
                 check(!recoveryRequired) {
                     "Data recovery is required before saving. Restart Run to recover safely."
                 }
-                writers++
+                writers.value++
             }
             depth.set(depth.get() + 1)
         }
@@ -60,8 +62,7 @@ internal object MaintenanceGate {
             check(next >= 0)
             depth.set(next)
             if (next == 0) {
-                writers--
-                monitor.notifyAll()
+                writers.value--
             }
         }
     }
@@ -87,14 +88,13 @@ internal object MaintenanceGate {
                 check(!waiting && !recoveryRequired) {
                     "Data maintenance is in progress. Try again when it finishes."
                 }
-                writers++
+                writers.value++
             }
             try {
                 withContext(owner.asContextElement(true)) { block() }
             } finally {
                 synchronized(monitor) {
-                    writers--
-                    monitor.notifyAll()
+                    writers.value--
                 }
             }
         }
@@ -106,22 +106,15 @@ internal object MaintenanceGate {
                     waiting = true
                     _progress.value = "Protecting your data…"
                     _busy.value = true
-                    try {
-                        while (writers > 0) monitor.wait()
-                    } catch (error: Throwable) {
-                        waiting = false
-                        _busy.value = false
-                        monitor.notifyAll()
-                        throw error
-                    }
                 }
                 try {
+                    writers.first { it == 0 }
+                    ensureActive()
                     block()
                 } finally {
                     synchronized(monitor) {
                         waiting = false
                         _busy.value = false
-                        monitor.notifyAll()
                     }
                 }
             }

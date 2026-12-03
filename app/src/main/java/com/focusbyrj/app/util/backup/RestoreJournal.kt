@@ -79,6 +79,7 @@ internal object RestoreJournal {
             throw error
         }
         MaintenanceGate.requireRecovery()
+        var committedResult: Result<T>? = null
         try {
             EncryptedSnapshotFile.write(journal(app), before.toString())
             checkpoint("journal_written")
@@ -105,11 +106,18 @@ internal object RestoreJournal {
                 val output = marker(app).startWrite()
                 try { output.write(before.getString("id").toByteArray()); output.fd.sync(); marker(app).finishWrite(output) }
                 catch (error: Throwable) { marker(app).failWrite(output); throw error }
+                check(marker(app).openRead().use { it.readBytes().decodeToString() } == before.getString("id"))
+                committedResult = result
                 BackupActivityLog.finish(app, activityId, BackupActivityLog.Outcome.COMPLETED)
                 if (invalidateDrills) com.focusbyrj.app.data.drill.DrillSessionRepository.invalidateAfterRestore()
                 checkpoint("committed")
                 cleanOwnedMedia(app, completedJournal, true)
-                if (portableRestore) com.focusbyrj.app.util.LicenseManager.init(app)
+                if (portableRestore) {
+                    com.focusbyrj.app.util.LicenseManager.init(app)
+                    com.focusbyrj.app.util.CustomCategoryManager.init(app)
+                    com.focusbyrj.app.util.AppThemeManager.init(app)
+                    com.focusbyrj.app.util.StreakManager.init(app)
+                }
                 if (portableRestore) RestoreNotice.outcome(app, "completed", completedJournal.optString("restoreSummary"))
                 cleanup(app, completedJournal)
             }
@@ -120,6 +128,9 @@ internal object RestoreJournal {
             catch (recovery: Exception) {
                 MaintenanceGate.requireRecovery()
                 throw IllegalStateException("Restore recovery is pending. Restart Run; your encrypted recovery journal has been retained.", recovery)
+            }
+            if (error !is kotlinx.coroutines.CancellationException) {
+                committedResult?.let { return@exclusively it }
             }
             throw error
         } catch (error: Throwable) {

@@ -38,17 +38,8 @@ internal object BackupArchiveLimits {
     }
 
     fun checkNoteContent(text: String) {
-        val formats = listOf("<!--NOTESNOOK_BLOCKS:" to ":BLOCKS_END-->", "<!--BLOCKS_START-->" to "<!--BLOCKS_END-->")
-        for ((prefix, suffix) in formats) {
-            var start = text.indexOf(prefix)
-            while (start >= 0) {
-                val from = start + prefix.length
-                val end = com.focusbyrj.app.data.note.NoteContentFormat.endOfPayload(text, from, suffix)
-                require(end >= from) { "Incomplete note block metadata in backup." }
-                checkEmbeddedJson(text.substring(from, end))
-                val length = if (text.startsWith(suffix, end)) suffix.length else 3
-                start = text.indexOf(prefix, end + length)
-            }
+        for ((start, end) in com.focusbyrj.app.data.note.NoteContentFormat.payloads(text)) {
+            checkEmbeddedJson(text.substring(start, end))
         }
     }
 

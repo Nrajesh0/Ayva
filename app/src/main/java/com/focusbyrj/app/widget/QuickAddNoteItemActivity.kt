@@ -7,6 +7,7 @@
 
 package com.focusbyrj.app.widget
 
+import com.focusbyrj.app.ui.security.installOverlayTouchProtection
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -78,7 +79,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 
 class QuickAddNoteItemActivity : ComponentActivity() {
 
@@ -90,6 +90,8 @@ class QuickAddNoteItemActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        installOverlayTouchProtection()
 
         val targetNoteId = intent.getLongExtra(EXTRA_TARGET_NOTE_ID, -1L).takeIf { it != -1L }
         val autoStartVoice = intent.getBooleanExtra(EXTRA_AUTO_START_VOICE, false)
@@ -125,15 +127,25 @@ fun QuickAddNoteItemDialog(
     val noteDao = remember { NoteDatabase.getInstance(context).noteDao() }
 
     var targetNote by remember { mutableStateOf<NoteEntity?>(null) }
-    var textInput by remember { mutableStateOf("") }
+    var textInput by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     // Load target note details if appending
-    LaunchedEffect(targetNoteId) {
-        if (targetNoteId != null) {
-            withContext(Dispatchers.IO) {
-                targetNote = noteDao.getNoteByIdSync(targetNoteId)
+    LaunchedEffect(targetNoteId, createNewNote) {
+        if (targetNoteId != null && !createNewNote) {
+            try {
+                targetNote = withContext(Dispatchers.IO) {
+                    noteDao.getNoteByIdSync(targetNoteId)?.takeIf {
+                        !it.isArchived && !it.isTrashed && !com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(it)
+                    }
+                }
+                checkNotNull(targetNote)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, "This note is unavailable for quick add.", Toast.LENGTH_SHORT).show()
+                onDismiss()
             }
         }
     }
@@ -180,51 +192,39 @@ fun QuickAddNoteItemDialog(
 
         scope.launch(Dispatchers.IO) {
             try {
-                if (createNewNote || targetNoteId == null) {
-                    // Create fresh checklist note
-                    val newNote = NoteEntity(
-                        title = trimmed,
-                        isChecklist = true,
-                        checklistJson = "[]",
-                        colorKey = "default",
-                        createdAt = System.currentTimeMillis(),
-                        updatedAt = System.currentTimeMillis()
-                    )
-                    val newId = noteDao.insertNote(newNote)
-                    NotesViewModel.latestNotesCache[newId] = newNote.copy(id = newId)
-                } else {
-                    val note = noteDao.getNoteByIdSync(targetNoteId)
-                    if (note != null) {
-                        if (note.isArchived || note.isTrashed) {
-                            withContext(Dispatchers.Main) {
-                                val msg = if (note.isTrashed) "Trashed notes cannot be modified." else "Secret Vault notes cannot be modified from quick add."
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                isSubmitting = false
-                            }
-                            return@launch
+                com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+                    if (createNewNote || targetNoteId == null) {
+                        val newNote = NoteEntity(title = trimmed, isChecklist = true)
+                        val newId = noteDao.insertNote(newNote)
+                        NotesViewModel.latestNotesCache[newId] = newNote.copy(id = newId)
+                    } else {
+                        val note = checkNotNull(noteDao.getNoteByIdSync(targetNoteId)) { "This note is unavailable." }
+                        check(!note.isArchived && !note.isTrashed && !com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(note)) {
+                            "This note is unavailable for quick add."
                         }
-
                         val updatedNote = if (note.isChecklist) {
-                            val items = note.getChecklistItems().toMutableList()
-                            items.add(ChecklistItem(id = UUID.randomUUID().toString(), text = trimmed, isChecked = false))
-                            note.copy(
-                                checklistJson = ChecklistItem.listToJson(items),
-                                updatedAt = System.currentTimeMillis()
-                            )
+                            val (pending, completed) = note.getChecklistItems().partition { !it.isChecked }
+                            note.copy(checklistJson = ChecklistItem.listToJson(pending + ChecklistItem(text = trimmed) + completed))
                         } else {
-                            val newContent = if (note.content.isBlank()) trimmed else "${note.content}\n$trimmed"
-                            note.copy(content = newContent, updatedAt = System.currentTimeMillis())
+                            val manager = com.focusbyrj.app.ui.screens.notes.NotesnookBlockManager
+                            check(manager.BLOCKS_PREFIX !in note.content && manager.ALT_BLOCKS_START !in note.content &&
+                                "<!--TABLE_START:" !in note.content) { "Open this note in Ayva to edit its formatted content." }
+                            val content = if (note.content.isBlank()) trimmed else "${note.content}\n$trimmed"
+                            note.copy(content = content)
                         }
-                        val saved = noteDao.compareAndSave(updatedNote, note.updatedAt)
-                            ?: throw IllegalStateException("This note changed elsewhere. Your entry is retained; please try again.")
+                        val saved = checkNotNull(noteDao.compareAndSave(updatedNote, note.updatedAt)) {
+                            "This note changed elsewhere. Your entry is retained; please try again."
+                        }
                         NotesViewModel.latestNotesCache[saved.id] = saved
                     }
                 }
                 withContext(Dispatchers.Main) {
                     onItemAdded()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                e.printStackTrace()
+                android.util.Log.w("QuickNoteAdd", "Could not add item", e)
                 withContext(Dispatchers.Main) {
                     isSubmitting = false
                     Toast.makeText(context, e.message ?: "Could not add item. Please try again.", Toast.LENGTH_LONG).show()
@@ -240,7 +240,7 @@ fun QuickAddNoteItemDialog(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss
+                onClick = { if (!isSubmitting) onDismiss() }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -282,7 +282,7 @@ fun QuickAddNoteItemDialog(
                     }
 
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { if (!isSubmitting) onDismiss() },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
@@ -344,7 +344,7 @@ fun QuickAddNoteItemDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
-                        onClick = onDismiss
+                        onClick = { if (!isSubmitting) onDismiss() }
                     ) {
                         Text("Cancel", color = Color(0xFF9AA0A6))
                     }

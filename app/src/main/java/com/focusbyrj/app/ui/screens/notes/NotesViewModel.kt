@@ -14,6 +14,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.focusbyrj.app.data.note.changeNoteLabels
 import com.focusbyrj.app.data.note.ChecklistItem
 import com.focusbyrj.app.data.note.NoteDatabase
 import com.focusbyrj.app.data.note.NoteEntity
@@ -75,7 +76,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * [closeEditor] reads this to avoid a second INSERT that would produce a duplicate.
      * Reset to 0L at the start of every new-note session.
      */
-    @Volatile private var pendingNewNoteId: Long = 0L
     @Volatile private var pendingVaultDraftInMemory: NoteEntity? = null
 
     /** Debounce job for undo snapshot pushes during continuous text typing. */
@@ -222,10 +222,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         return success
     }
 
-    fun getOrConfigureRecoveryPhrase(): List<String>? {
-        val words = ArchiveVaultSecurity.getOrConfigureRecoveryPhrase(getApplication())
-        refreshVaultStatus()
-        return words
+    suspend fun getOrConfigureRecoveryPhrase(): List<String>? = withContext(Dispatchers.IO) {
+        ArchiveVaultSecurity.getOrConfigureRecoveryPhrase(getApplication()).also { refreshVaultStatus() }
     }
 
     fun markRecoveryPhraseBackedUp() {
@@ -280,50 +278,48 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     internal fun lockVaultForBackground() { lockVaultInternal(true) }
 
     private fun lockVaultInternal(preserveMediaReturn: Boolean) {
-        val current = _editingState.value
+        val current = _editingState.value.takeIf {
+            ArchiveVaultSecurity.getVaultStatus(getApplication()) == ArchiveVaultSecurity.VaultStatus.ENABLED
+        }
         if (current != null && current.isArchived && _archiveMove.value.phase == ArchiveMovePhase.SAVING) {
             pendingPlainVaultDraft = current
             _editingState.value = null
         } else if (current != null && current.isArchived) {
-            if (isNoteModified(current, initialSnapshot) || current.originalId == 0L) pendingPlainVaultDraft = current
             autoSaveJob?.cancel()
             undoPushJob?.cancel()
             audioMemoManager.stopPlayback()
             audioMemoManager.cancelRecording()
 
-            val subKey = ArchiveVaultSecurity.getActiveVaultSubKey()
-            if (subKey != null) {
-                val modified = isNoteModified(current, initialSnapshot)
-                if (modified || current.originalId == 0L) {
-                    val effectiveId = if (current.originalId == 0L && pendingNewNoteId != 0L) pendingNewNoteId else current.originalId
-                    val resolvedCurrent = if (effectiveId != current.originalId) current.copy(originalId = effectiveId) else current
-                    val entity = buildEntityFromState(resolvedCurrent, isModified = modified)
-                    if (!entity.isEmptyNote()) {
-                        try {
-                            val encrypted = VaultPayloadEncryptor.encryptNotePayload(entity, vaultSubKey = subKey, context = getApplication())
-                            persistPendingVaultDraft(encrypted, requireEmpty = true)
-                            pendingPlainVaultDraft = null
-                            backgroundVaultSave = viewModelScope.launch(Dispatchers.IO) {
-                                try {
-                                    persistMutex.withLock { saveEditorEntity(encrypted, resolvedCurrent) }
-                                    synchronized(vaultDraftWriteLock) {
-                                        androidx.core.util.AtomicFile(pendingVaultDraftFile()).delete()
-                                        androidx.core.util.AtomicFile(pendingVaultFallbackFile()).delete()
-                                    }
-                                } catch (error: Exception) {
-                                    Log.e("NotesViewModel", "Encrypted draft retained for recovery", error)
+            val effectiveId = sessionIds[current.sessionId] ?: current.originalId
+            val resolved = current.copy(originalId = effectiveId)
+            val entity = buildEntityFromState(resolved)
+            // A blank draft leaves the previously stored note intact until the user explicitly closes the editor.
+            if (isNoteModified(resolved, initialSnapshot) && !entity.isEmptyNote()) {
+                pendingPlainVaultDraft = current
+                val subKey = ArchiveVaultSecurity.getActiveVaultSubKey()
+                if (subKey != null) {
+                    try {
+                        val encrypted = VaultPayloadEncryptor.encryptNotePayload(entity, vaultSubKey = subKey, context = getApplication())
+                        persistPendingVaultDraft(encrypted, resolved.storageRevision)
+                        pendingPlainVaultDraft = null
+                        backgroundVaultSave = viewModelScope.launch(Dispatchers.IO) {
+                            try {
+                                persistMutex.withLock { saveEditorEntity(encrypted, resolved) }
+                                synchronized(vaultDraftWriteLock) {
+                                    androidx.core.util.AtomicFile(pendingVaultDraftFile()).delete()
+                                    androidx.core.util.AtomicFile(pendingVaultFallbackFile()).delete()
                                 }
+                            } catch (error: Exception) {
+                                Log.e("NotesViewModel", "Encrypted draft retained for recovery", error)
                             }
-                        } catch (e: Exception) {
-                            // Keep the failed draft hidden in memory; never discard it on lock.
-                            pendingPlainVaultDraft = current
-                            _saveStatus.value = NoteSaveStatus.Error("Your vault draft is retained in memory. Unlock and free storage before closing Run.", current)
-                            Log.e("NotesViewModel", "Vault draft persistence deferred; hidden draft retained", e)
                         }
+                    } catch (error: Exception) {
+                        Log.e("NotesViewModel", "Vault draft persistence deferred; hidden draft retained", error)
+                    } finally {
+                        subKey.fill(0)
                     }
                 }
             }
-            subKey?.fill(0)
             if (pendingPlainVaultDraft != null) {
                 val message = "Vault locked. An unsaved draft is retained in memory; keep Run open, free storage and unlock to recover it."
                 _saveStatus.value = NoteSaveStatus.Error(message, pendingPlainVaultDraft)
@@ -334,7 +330,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             _editingState.value = null
             resetUndoHistory()
             initialSnapshot = null
-            pendingNewNoteId = 0L
         }
 
         if (preserveMediaReturn) ArchiveVaultSecurity.lockForBackground() else ArchiveVaultSecurity.lockVault()
@@ -355,8 +350,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         listOf(file, File(file.path + ".bak"), File(file.path + ".new")).any { it.exists() }
     }
 
-    private fun persistPendingVaultDraft(note: NoteEntity, requireEmpty: Boolean = false) = synchronized(vaultDraftWriteLock) {
-        check(!requireEmpty || !hasPendingVaultDraftFile()) { "An earlier private draft was kept. Unlock Archive to recover it before retrying." }
+    private fun persistPendingVaultDraft(note: NoteEntity, baseRevision: Long?) = synchronized(vaultDraftWriteLock) {
+        check(!hasPendingVaultDraftFile()) { "An earlier private draft was kept. Unlock Archive to recover it before retrying." }
         pendingDraftWriteHook?.invoke()
         val json = JSONObject().apply {
             put("id", note.id); put("title", note.title); put("content", note.content)
@@ -366,6 +361,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             put("imageUrisJson", note.imageUrisJson); put("audioUrisJson", note.audioUrisJson)
             put("createdAt", note.createdAt); put("updatedAt", note.updatedAt)
             put("trashedAt", note.trashedAt ?: JSONObject.NULL); put("deletedAt", note.deletedAt ?: JSONObject.NULL)
+            if (baseRevision != null && note.id != 0L) {
+                put("baseRevision", baseRevision)
+                put("lineage", DataSafetyManager.noteLineage(getApplication()))
+            }
         }
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         try {
@@ -378,54 +377,108 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             val output = atomic.startWrite()
             try { output.write(bytes); atomic.finishWrite(output) }
             catch (failure: Throwable) { atomic.failWrite(output); throw failure }
-        }
+        } finally { bytes.fill(0) }
     }
 
     @Volatile private var backgroundVaultSave: kotlinx.coroutines.Job? = null
 
     private fun recoverPendingVaultDraft() {
         viewModelScope.launch(Dispatchers.IO) {
-            backgroundVaultSave?.join()
-            val file = pendingVaultDraftFile()
-            if (!hasPendingVaultDraftFile() && pendingVaultDraftInMemory == null && pendingPlainVaultDraft == null) return@launch
-            try {
-                val memoryDraft = pendingVaultDraftInMemory ?: pendingPlainVaultDraft?.let {
-                    VaultPayloadEncryptor.encryptNotePayload(buildEntityFromState(it), context = getApplication())
+            vaultDraftRecoveryMutex.withLock {
+                backgroundVaultSave?.join()
+
+                suspend fun recover(note: NoteEntity, revision: Long? = null, lineage: String? = null) {
+                    check(VaultPayloadEncryptor.isVaultEncrypted(note)) { "Unprotected recovery payload was rejected" }
+                    val key = ArchiveVaultSecurity.getActiveVaultSubKey() ?: error("Unlock Archive before recovering drafts.")
+                    try {
+                        check(VaultPayloadEncryptor.tryDecryptNotePayload(note, key) is VaultPayloadEncryptor.DecryptionResult.Success) {
+                            "Private draft could not be authenticated."
+                        }
+                        val db = NoteDatabase.getInstance(getApplication())
+                        db.withTransaction {
+                            val rows = repository.getAllNotesListOrThrow()
+                            if (rows.any { it.content == note.content }) return@withTransaction
+                            val original = rows.firstOrNull { it.id == note.id }
+                            if (original != null && revision != null && original.updatedAt == revision &&
+                                original.createdAt == note.createdAt && original.isArchived && !original.isTrashed &&
+                                lineage == DataSafetyManager.noteLineage(getApplication())
+                            ) {
+                                checkNotNull(db.noteDao().compareAndSave(note, revision, key)) { "Private note changed during recovery." }
+                            } else {
+                                repository.saveNote(note.copy(id = 0))
+                            }
+                        }
+                    } finally {
+                        key.fill(0)
+                    }
                 }
-                val note = memoryDraft ?: run {
-                    // Recover an interrupted AtomicFile replacement before authenticating its bytes.
-                    val bytes = runCatching {
-                        androidx.core.util.AtomicFile(file).openRead().close()
-                        com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file)
-                    }.getOrNull() ?: runCatching {
-                        androidx.core.util.AtomicFile(pendingVaultFallbackFile()).openRead().use { it.readBytes() }
-                    }.getOrNull() ?: throw java.io.IOException("Pending vault draft could not be decrypted")
-                    val obj = JSONObject(bytes.toString(Charsets.UTF_8))
-                    NoteEntity(
-                    id = obj.optLong("id", 0L), title = obj.optString("title", ""), content = obj.optString("content", ""),
-                    isChecklist = obj.optBoolean("isChecklist"), checklistJson = obj.optString("checklistJson", "[]"),
-                    colorKey = obj.optString("colorKey", "default"), fontKey = obj.optString("fontKey", "default"),
-                    isPinned = obj.optBoolean("isPinned"), isArchived = true, isTrashed = obj.optBoolean("isTrashed"),
-                    labelsJson = obj.optString("labelsJson", "[]"), imageUrisJson = obj.optString("imageUrisJson", "[]"),
-                    audioUrisJson = obj.optString("audioUrisJson", "[]"), createdAt = obj.optLong("createdAt"),
-                    updatedAt = obj.optLong("updatedAt"),
-                    trashedAt = if (obj.isNull("trashedAt")) null else obj.optLong("trashedAt"),
-                    deletedAt = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt")
-                    )
+
+                suspend fun attempt(action: suspend () -> Unit) {
+                    try { action() }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        Log.e("NotesViewModel", "Failed to recover a vault draft; retaining its source", error)
+                    }
                 }
-                check(VaultPayloadEncryptor.isVaultEncrypted(note)) { "Unprotected recovery payload was rejected" }
-                // Recovery never overwrites edits made since the failed save. Identical
-                // ciphertext makes retry after an interrupted insert idempotent.
-                val present = repository.getAllNotesListOrThrow().any { it.copy(id = 0) == note.copy(id = 0) }
-                if (!present) repository.saveNote(note.copy(id = 0))
-                pendingVaultDraftInMemory = null
-                pendingPlainVaultDraft = null
-                androidx.core.util.AtomicFile(file).delete()
-                androidx.core.util.AtomicFile(pendingVaultFallbackFile()).delete()
-            } catch (e: Exception) {
-                Log.e("NotesViewModel", "Failed to recover pending vault draft; retaining it for retry", e)
+
+                for ((file, deviceEncrypted) in listOf(pendingVaultDraftFile() to true, pendingVaultFallbackFile() to false)) {
+                    attempt {
+                        val draft = synchronized(vaultDraftWriteLock) {
+                            if (!file.exists() && !File(file.path + ".bak").exists()) null
+                            else readPendingVaultDraft(file, deviceEncrypted)
+                        } ?: return@attempt
+                        recover(draft.note, draft.baseRevision, draft.lineage)
+                        synchronized(vaultDraftWriteLock) { androidx.core.util.AtomicFile(file).delete() }
+                    }
+                }
+
+                attempt {
+                    val note = pendingVaultDraftInMemory ?: return@attempt
+                    recover(note)
+                    if (pendingVaultDraftInMemory === note) pendingVaultDraftInMemory = null
+                }
+
+                attempt {
+                    val plain = pendingPlainVaultDraft ?: return@attempt
+                    if (pendingVaultDraftInMemory != null) return@attempt
+                    val encrypted = VaultPayloadEncryptor.encryptNotePayload(buildEntityFromState(plain), context = getApplication())
+                    check(VaultPayloadEncryptor.isVaultEncrypted(encrypted))
+                    if (pendingPlainVaultDraft !== plain || pendingVaultDraftInMemory != null) return@attempt
+                    pendingVaultDraftInMemory = encrypted
+                    pendingPlainVaultDraft = null
+                    recover(encrypted)
+                    if (pendingVaultDraftInMemory === encrypted) pendingVaultDraftInMemory = null
+                }
             }
         }
+    }
+
+    private data class PendingVaultDraft(val note: NoteEntity, val baseRevision: Long?, val lineage: String?)
+
+    private fun readPendingVaultDraft(file: File, deviceEncrypted: Boolean): PendingVaultDraft {
+        val atomic = androidx.core.util.AtomicFile(file)
+        val bytes = if (deviceEncrypted) {
+            atomic.openRead().close()
+            checkNotNull(com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file))
+        } else atomic.openRead().use { it.readBytes() }
+        try {
+            val obj = JSONObject(bytes.toString(Charsets.UTF_8))
+            val note = NoteEntity(
+                id = obj.optLong("id", 0L), title = obj.optString("title"), content = obj.optString("content"),
+                isChecklist = obj.optBoolean("isChecklist"), checklistJson = obj.optString("checklistJson", "[]"),
+                colorKey = obj.optString("colorKey", "default"), fontKey = obj.optString("fontKey", "default"),
+                isPinned = obj.optBoolean("isPinned"), isArchived = true, isTrashed = obj.optBoolean("isTrashed"),
+                labelsJson = obj.optString("labelsJson", "[]"), imageUrisJson = obj.optString("imageUrisJson", "[]"),
+                audioUrisJson = obj.optString("audioUrisJson", "[]"), createdAt = obj.optLong("createdAt"),
+                updatedAt = obj.optLong("updatedAt"),
+                trashedAt = if (obj.isNull("trashedAt")) null else obj.getLong("trashedAt"),
+                deletedAt = if (obj.isNull("deletedAt")) null else obj.getLong("deletedAt")
+            )
+            // The fallback file protects the payload, but its outer row metadata has no device authentication.
+            val revision = if (deviceEncrypted && !obj.isNull("baseRevision")) obj.getLong("baseRevision") else null
+            val lineage = if (deviceEncrypted) obj.optString("lineage").takeIf { it.isNotEmpty() } else null
+            return PendingVaultDraft(note, revision, lineage)
+        } finally { bytes.fill(0) }
     }
 
     fun getRemainingLockoutSeconds(): Long {
@@ -434,6 +487,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private val vaultDraftWriteLock = Any()
+        private val vaultDraftRecoveryMutex = kotlinx.coroutines.sync.Mutex()
         val latestNotesCache: MutableMap<Long, NoteEntity> =
             com.focusbyrj.app.data.note.LatestNotesCache.entries
     }
@@ -625,9 +679,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val context = getApplication<Application>()
         check(!VaultPayloadEncryptor.isVaultEncrypted(source)) { "Unlock the note before copying it." }
         val files = mutableMapOf<String, String>()
-        fun copy(path: String, audio: Boolean = false): String = files.getOrPut(path) {
-            checkNotNull(if (audio) AudioMemoManager.copyAudioFile(context, path)
-                else NoteImageHelper.copyImageFile(context, path)) { "An attachment could not be copied." }
+        fun copy(path: String, audio: Boolean = false): String {
+            if (com.focusbyrj.app.data.note.NoteMediaInventory.isExternalReference(path)) return path
+            return files.getOrPut(path) {
+                checkNotNull(if (audio) AudioMemoManager.copyAudioFile(context, path)
+                    else NoteImageHelper.copyImageFile(context, path)) { "An attachment could not be copied." }
+            }
         }
         try {
             val now = System.currentTimeMillis()
@@ -646,32 +703,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleLabelForSelectedNotes(label: String) {
-        val ids = _selectedNoteIds.value.toList()
-        if (ids.isEmpty()) return
-        val notes = displayedNotes.value.filter { it.id in ids }
-        viewModelScope.launch(Dispatchers.IO) {
-            notes.forEach { note ->
-                val currentLabels = note.getLabels().toMutableSet()
-                if (currentLabels.contains(label)) {
-                    currentLabels.remove(label)
-                } else {
-                    currentLabels.add(label)
-                }
-                val updated = note.copy(
-                    labelsJson = org.json.JSONArray(currentLabels.toList()).toString(),
-                    updatedAt = System.currentTimeMillis()
-                )
-                when (val saved = repository.saveNoteResult(updated, note.updatedAt)) {
-                    is NoteRepository.SaveResult.Saved -> latestNotesCache[updated.id] = updated.copy(updatedAt = saved.updatedAt)
-                    else -> _saveStatus.value = NoteSaveStatus.Error("A selected note changed elsewhere. Please retry the label change.")
-                }
-            }
-            try {
-                com.focusbyrj.app.widget.NoteWidgetProvider.updateAllWidgets(getApplication())
-            } catch (_: Exception) {}
-            triggerAutoSync()
-        }
+    fun toggleLabelForSelectedNotes(label: String) = updateReviewedNotes(selectedRows()) { note ->
+        val current = note.getLabels()
+        val updated = if (current.any { it.equals(label, ignoreCase = true) }) {
+            changeNoteLabels(current, label, null)
+        } else current + label
+        note.copy(labelsJson = JSONArray(updated).toString())
     }
 
     fun setSelectedNotesColor(colorKey: String) = updateReviewedNotes(selectedRows(), true) { it.copy(colorKey = colorKey) }
@@ -703,44 +740,60 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun addCustomLabel(label: String) {
         val trimmed = label.trim()
         if (trimmed.isBlank()) return
-        val updated = _customLabels.value + trimmed
-        _customLabels.value = updated
-        prefs.edit().putStringSet("custom_labels", updated).apply()
+        noteOperation {
+            persistMutex.withLock {
+                val current = _customLabels.value
+                if (current.any { it.equals(trimmed, ignoreCase = true) }) return@withLock
+                val updated = current + trimmed
+                check(prefs.edit().putStringSet("custom_labels", updated).commit()) { "Could not save the label." }
+                _customLabels.value = updated
+            }
+        }
     }
 
     fun renameCustomLabel(oldLabel: String, newLabel: String) {
-        val trimmedOld = oldLabel.trim()
-        val trimmedNew = newLabel.trim()
-        if (trimmedNew.isBlank() || trimmedOld.equals(trimmedNew, ignoreCase = true)) return
-        val updated = _customLabels.value.map { if (it.equals(trimmedOld, ignoreCase = true)) trimmedNew else it }.toSet()
-        _customLabels.value = updated
-        prefs.edit().putStringSet("custom_labels", updated).apply()
-        if (_selectedLabelFilter.value.equals(trimmedOld, ignoreCase = true)) {
-            _selectedLabelFilter.value = trimmedNew
-        }
-        latestNotesCache.clear()
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.renameLabel(trimmedOld, trimmedNew)
-            try {
-                com.focusbyrj.app.widget.NoteWidgetProvider.updateAllWidgets(getApplication())
-            } catch (_: Exception) {}
-        }
+        val replacement = newLabel.trim()
+        if (replacement.isNotBlank() && oldLabel.trim() != replacement) changeCustomLabel(oldLabel.trim(), replacement)
     }
 
-    fun deleteCustomLabel(label: String) {
-        val trimmed = label.trim()
-        val updated = _customLabels.value.filter { !it.equals(trimmed, ignoreCase = true) }.toSet()
-        _customLabels.value = updated
-        prefs.edit().putStringSet("custom_labels", updated).apply()
-        if (_selectedLabelFilter.value.equals(trimmed, ignoreCase = true)) {
-            _selectedLabelFilter.value = null
-        }
-        latestNotesCache.clear()
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteLabel(trimmed)
-            try {
-                com.focusbyrj.app.widget.NoteWidgetProvider.updateAllWidgets(getApplication())
-            } catch (_: Exception) {}
+    fun deleteCustomLabel(label: String) = changeCustomLabel(label.trim(), null)
+
+    private fun changeCustomLabel(label: String, replacement: String?) {
+        noteOperation {
+            persistMutex.withLock {
+                val previous = _customLabels.value
+                val updated = changeNoteLabels(previous.toList(), label, replacement).toSet()
+                var attemptedSettingsWrite = false
+                val revisions = try {
+                    repository.changeLabel(label, replacement) {
+                        if (updated != previous) {
+                            attemptedSettingsWrite = true
+                            check(prefs.edit().putStringSet("custom_labels", updated).commit()) { "Could not save the label settings." }
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (attemptedSettingsWrite) prefs.edit().putStringSet("custom_labels", previous).commit()
+                    throw error
+                }
+                _customLabels.value = updated
+                _selectedLabelFilter.update { if (it.equals(label, ignoreCase = true)) replacement else it }
+                latestNotesCache.clear()
+                withContext(Dispatchers.Main) {
+                    val current = _editingState.value ?: return@withContext
+                    val revision = revisions[current.originalId]
+                    if (revision != null && current.storageRevision != revision.first) return@withContext
+                    val refreshed = current.copy(
+                        labels = changeNoteLabels(current.labels, label, replacement),
+                        storageRevision = revision?.second ?: current.storageRevision
+                    )
+                    if (revision != null) sessionRevisions[current.sessionId] = revision.second
+                    initialSnapshot = initialSnapshot?.let {
+                        if (it.sessionId == current.sessionId) it.copy(labels = changeNoteLabels(it.labels, label, replacement)) else it
+                    }
+                    _editingState.value = refreshed
+                }
+            }
+            triggerAutoSync()
         }
     }
 
@@ -753,7 +806,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLabelFilter(label: String?) {
-        _selectedLabelFilter.value = if (_selectedLabelFilter.value == label) null else label
+        _selectedLabelFilter.value = if (_selectedLabelFilter.value.equals(label, ignoreCase = true)) null else label
     }
 
     // Notes stream based on folder and multi-token ranked search query
@@ -845,7 +898,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val set = linkedSetOf<String>()
         custom.forEach { if (it.isNotBlank()) set.add(it) }
         active.forEach { note -> set.addAll(note.getLabels()) }
-        set.toList().sorted()
+        set.distinctBy { it.lowercase(java.util.Locale.ROOT) }.sortedWith(String.CASE_INSENSITIVE_ORDER)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -1020,7 +1073,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         audioMemoManager.cancelRecording()
         autoSaveJob?.cancel()
         undoPushJob?.cancel()
-        pendingNewNoteId = 0L
         resetUndoHistory()
         initialSnapshot = null
         val initialItems = if (asChecklist) listOf(ChecklistItem(text = "", isChecked = false)) else emptyList()
@@ -1046,7 +1098,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         audioMemoManager.cancelRecording()
         autoSaveJob?.cancel()
         undoPushJob?.cancel()
-        pendingNewNoteId = 0L
         resetUndoHistory()
         val cached = latestNotesCache[note.id]
         val resolvedNote = if (!note.isArchived && cached != null && cached.updatedAt >= note.updatedAt) cached else note
@@ -1418,54 +1469,32 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addDrawingToEditor(bitmap: android.graphics.Bitmap) {
-        val ownerSession = _editingState.value?.sessionId ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val context = getApplication<Application>()
-                val localPath = com.focusbyrj.app.data.note.NoteImageHelper.processAndSaveBitmap(context, bitmap, "sketch") ?: return@launch
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    val current = _editingState.value
-                    if (current == null || current.sessionId != ownerSession) {
-                        java.io.File(localPath).delete()
-                        return@withContext
-                    }
-                    val updated = current.imageUris + localPath
-                    _editingState.value = current.copy(imageUris = updated, updatedAt = System.currentTimeMillis())
-                    persistCurrentEditorState()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            } finally {
-                try {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                } catch (_: Throwable) {}
-            }
-        }
-    }
+    fun addDrawingToEditor(bitmap: android.graphics.Bitmap) = addEditorBitmap(bitmap, "sketch")
 
-    fun addPhotoToEditor(bitmap: android.graphics.Bitmap) {
-        val ownerSession = _editingState.value?.sessionId ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+    fun addPhotoToEditor(bitmap: android.graphics.Bitmap) = addEditorBitmap(bitmap, "photo")
+
+    private fun addEditorBitmap(bitmap: android.graphics.Bitmap, kind: String) {
+        val ownerSession = _editingState.value?.sessionId
+        if (ownerSession == null) {
+            bitmap.recycle()
+            return
+        }
+        noteOperation {
             try {
-                val context = getApplication<Application>()
-                val localPath = com.focusbyrj.app.data.note.NoteImageHelper.processAndSaveBitmap(context, bitmap, "photo") ?: return@launch
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    val current = _editingState.value
-                    if (current == null || current.sessionId != ownerSession) {
-                        java.io.File(localPath).delete()
-                        return@withContext
-                    }
-                    val updated = current.imageUris + localPath
-                    _editingState.value = current.copy(imageUris = updated, updatedAt = System.currentTimeMillis())
-                    persistCurrentEditorState()
+                val localPath = checkNotNull(NoteImageHelper.processAndSaveBitmap(getApplication(), bitmap, kind)) {
+                    "Could not save the $kind. Try again."
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    val current = _editingState.value
+                    if (current?.sessionId == ownerSession) {
+                        _editingState.value = current.copy(imageUris = current.imageUris + localPath, updatedAt = System.currentTimeMillis())
+                        persistCurrentEditorState()
+                    } else {
+                        com.focusbyrj.app.data.note.MediaRetirement.retire(setOf(localPath))
+                    }
+                }
             } finally {
-                try {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                } catch (_: Throwable) {}
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
     }
@@ -1570,28 +1599,33 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleChecklistMode() {
         val current = _editingState.value ?: return
-        pushUndoSnapshot()
         if (current.isChecklist) {
-            // Convert checklist to plain text
+            pushUndoSnapshot()
             val text = current.checklistItems.joinToString("\n") { it.text }
-            _editingState.value = current.copy(
-                isChecklist = false,
-                content = text,
-                updatedAt = System.currentTimeMillis()
-            )
-        } else {
-            // Convert plain text to checklist
-            val lines = current.content.lines().filter { it.isNotBlank() }
-            val items = if (lines.isEmpty()) {
-                listOf(ChecklistItem(text = "", isChecked = false))
-            } else {
-                lines.map { ChecklistItem(text = it, isChecked = false) }
+            val content = NotesnookBlockManager.serialize(listOf(NotesnookBlock.Text(text = text)))
+            _editingState.update { active ->
+                if (active?.sessionId == current.sessionId) active.copy(
+                    isChecklist = false, content = content, updatedAt = System.currentTimeMillis()
+                ) else active
             }
-            _editingState.value = current.copy(
-                isChecklist = true,
-                checklistItems = items,
-                updatedAt = System.currentTimeMillis()
-            )
+        } else {
+            val blocks = NotesnookBlockManager.parse(current.content)
+            if (NotesnookBlockManager.isArticleMode(current.content) ||
+                blocks.any { it !is NotesnookBlock.Text || it.spans.isNotEmpty() }
+            ) {
+                Toast.makeText(getApplication(), "Formatted notes and articles cannot be converted to a checklist.", Toast.LENGTH_LONG).show()
+                return
+            }
+            val text = blocks.joinToString("\n") { (it as NotesnookBlock.Text).text }
+            val items = if (current.checklistItems.isNotEmpty() &&
+                current.checklistItems.joinToString("\n") { it.text } == text
+            ) current.checklistItems else text.lines().map { ChecklistItem(text = it) }
+            pushUndoSnapshot()
+            _editingState.update { active ->
+                if (active?.sessionId == current.sessionId) active.copy(
+                    isChecklist = true, checklistItems = items, updatedAt = System.currentTimeMillis()
+                ) else active
+            }
         }
         persistCurrentEditorState()
     }
@@ -1887,7 +1921,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         audioMemoManager.cancelRecording()
         autoSaveJob?.cancel()
         undoPushJob?.cancel()
-        pendingNewNoteId = 0L
         resetUndoHistory()
         initialSnapshot = null
         _editingState.value = EditingNoteState(
@@ -1948,7 +1981,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = label.trim()
         if (trimmed.isBlank()) return
         val current = _editingState.value ?: return
-        if (!current.labels.contains(trimmed)) {
+        if (current.labels.none { it.equals(trimmed, ignoreCase = true) }) {
             val updated = current.labels + trimmed
             _editingState.value = current.copy(labels = updated, updatedAt = System.currentTimeMillis())
             persistCurrentEditorState()
@@ -1957,7 +1990,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeLabelFromEditor(label: String) {
         val current = _editingState.value ?: return
-        val updated = current.labels.filter { it != label }
+        val updated = current.labels.filterNot { it.equals(label, ignoreCase = true) }
         _editingState.value = current.copy(labels = updated, updatedAt = System.currentTimeMillis())
         persistCurrentEditorState()
     }
@@ -1989,7 +2022,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 check(generation == com.focusbyrj.app.data.note.NotesStorageVersion.current())
                 notes.forEach { repository.deletePermanently(it) }
             }
-            notes.forEach { latestNotesCache.remove(it.id); com.focusbyrj.app.data.note.MediaRetirement.beforeChange(it, null) }
+            notes.forEach { latestNotesCache.remove(it.id) }
             clearSelection()
             triggerOrphanMediaCleanup()
         }
@@ -2083,19 +2116,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         undoPushJob?.cancel()
         val current = _editingState.value ?: return
 
-        val initial = initialSnapshot
-        val modified = isNoteModified(current, initial)
-
-        // If existing note is unmodified, do NOT overwrite timestamp or re-save
-        if (!modified && !persistMutex.isLocked && current.originalId != 0L && !buildEntityFromState(current).isEmptyNote()) {
-            _editingState.value = null
-            initialSnapshot = null
-            pendingNewNoteId = 0L
-            return
-        }
-
-        // If a brand-new note was not modified at all, discard immediately without saving
-        if (!modified && !persistMutex.isLocked && current.originalId == 0L && pendingNewNoteId == 0L) {
+        if (!persistMutex.isLocked && !isNoteModified(current, initialSnapshot)) {
             _editingState.value = null
             initialSnapshot = null
             return
@@ -2104,48 +2125,61 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (!closingSessions.add(current.sessionId)) return
         _saveStatus.value = NoteSaveStatus.Saving
         viewModelScope.launch(Dispatchers.IO) {
-            withContext(kotlinx.coroutines.NonCancellable) { persistMutex.withLock {
-                val effectiveId = sessionIds[current.sessionId] ?: current.originalId
-                val resolvedCurrent = if (effectiveId != current.originalId) current.copy(originalId = effectiveId) else current
-                val entity = buildEntityFromState(resolvedCurrent, isModified = modified)
-
-                try {
-                    var storedId = entity.id
-                    if (entity.isEmptyNote()) {
-                        if (entity.id != 0L) {
-                            val noteDao = NoteDatabase.getInstance(getApplication()).noteDao()
-                            checkNotNull(DataSafetyManager.writePreOpSnapshot(getApplication(), noteDao, "empty_note_soft_delete")) { "Could not create a recovery snapshot. Your note was kept." }
-                            latestNotesCache.remove(entity.id)
-                            val expected = sessionRevisions[current.sessionId] ?: resolvedCurrent.storageRevision
-                            val stored = noteDao.getNoteByIdSync(entity.id) ?: throw IllegalStateException("This note was removed elsewhere")
-                            check(expected == null || stored.updatedAt == expected) { "This note changed elsewhere. Your draft is retained." }
-                            check(noteDao.compareAndSave(stored.copy(isTrashed = true, isPinned = false, trashedAt = System.currentTimeMillis()), stored.updatedAt) != null) {
-                                "This note changed elsewhere. Your draft is retained."
+            withContext(kotlinx.coroutines.NonCancellable) {
+                persistMutex.withLock {
+                    var draft = current
+                    try {
+                        val active = _editingState.value ?: return@withLock
+                        if (active.sessionId != current.sessionId) return@withLock
+                        draft = active.copy(originalId = sessionIds[current.sessionId] ?: active.originalId)
+                        val modified = isNoteModified(draft, initialSnapshot)
+                        var storedId = draft.originalId
+                        if (modified) {
+                            val entity = buildEntityFromState(draft)
+                            if (entity.isEmptyNote()) {
+                                if (entity.id != 0L) {
+                                    val noteDao = NoteDatabase.getInstance(getApplication()).noteDao()
+                                    checkNotNull(DataSafetyManager.writePreOpSnapshot(getApplication(), noteDao, "empty_note_soft_delete")) {
+                                        "Could not create a recovery snapshot. Your note was kept."
+                                    }
+                                    val expected = sessionRevisions[current.sessionId] ?: draft.storageRevision
+                                    val stored = checkNotNull(noteDao.getNoteByIdSync(entity.id)) { "This note was removed elsewhere." }
+                                    check(expected == null || stored.updatedAt == expected) { "This note changed elsewhere. Your draft is retained." }
+                                    val trashed = saveEditorEntity(stored.copy(
+                                        isTrashed = true, isPinned = false, trashedAt = System.currentTimeMillis()
+                                    ), draft)
+                                    latestNotesCache.remove(trashed.id)
+                                }
+                            } else {
+                                val saved = saveEditorEntity(entity, draft)
+                                storedId = saved.id
+                                latestNotesCache[saved.id] = saved
                             }
-                            Log.i("NotesViewModel", "Existing note ${entity.id} was cleared to empty — moved to Trash safely (soft-delete).")
                         }
-                    } else {
-                        val finalEntity = saveEditorEntity(entity, resolvedCurrent)
-                        storedId = finalEntity.id
-                        latestNotesCache[finalEntity.id] = finalEntity
-                    }
-                    val active = _editingState.value
-                    if (active?.sessionId == current.sessionId && !editorContentChanged(active, current) &&
-                        _editingState.compareAndSet(active, null)) {
-                        pendingNewNoteId = 0L
-                        initialSnapshot = null
-                        _saveStatus.value = NoteSaveStatus.Saved(storedId)
-                    } else closingSessions.remove(current.sessionId)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.e("NotesViewModel", "Failed to persist note on close", e)
-                    closingSessions.remove(current.sessionId)
-                    _saveStatus.value = NoteSaveStatus.Error(e.message ?: "Failed to save note", failedDraft = resolvedCurrent)
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        Toast.makeText(getApplication(), e.message ?: "Could not save note", Toast.LENGTH_LONG).show()
+                        withContext(Dispatchers.Main) publishClose@{
+                            val latest = _editingState.value?.takeIf { it.sessionId == current.sessionId } ?: return@publishClose
+                            if (editorContentChanged(latest, draft)) {
+                                _saveStatus.value = NoteSaveStatus.Idle
+                            } else {
+                                _editingState.value = null
+                                initialSnapshot = null
+                                _saveStatus.value = NoteSaveStatus.Saved(storedId)
+                            }
+                        }
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        Log.e("NotesViewModel", "Failed to persist note on close", error)
+                        withContext(Dispatchers.Main) {
+                            if (_editingState.value?.sessionId == current.sessionId) {
+                                _saveStatus.value = NoteSaveStatus.Error(error.message ?: "Failed to save note", failedDraft = draft)
+                                Toast.makeText(getApplication(), error.message ?: "Could not save note", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } finally {
+                        closingSessions.remove(current.sessionId)
                     }
                 }
-            } }
+            }
             triggerAutoSync()
         }
     }
@@ -2156,14 +2190,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (!isModified && !persistMutex.isLocked && current.originalId != 0L) return
 
         val entityCandidate = buildEntityFromState(current, isModified = true)
-        if (entityCandidate.isEmptyNote() && current.originalId == 0L) return
+        if (entityCandidate.isEmptyNote()) return
 
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch(Dispatchers.IO) {
             if (!immediate) {
                 delay(300L)
             }
-            _saveStatus.value = NoteSaveStatus.Saving
             withContext(kotlinx.coroutines.NonCancellable) { persistMutex.withLock {
                 val latest = _editingState.value ?: return@withLock
                 // Session epoch guard: reject stale writes if editor session switched
@@ -2179,18 +2212,19 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 if (!latestModified && resolvedLatest.originalId != 0L) return@withLock
 
                 val entity = buildEntityFromState(resolvedLatest, isModified = true)
-                if (entity.isEmptyNote() && resolvedLatest.originalId == 0L) return@withLock
+                if (entity.isEmptyNote()) return@withLock
 
                 try {
+                    _saveStatus.value = NoteSaveStatus.Saving
                     val finalEntity = saveEditorEntity(entity, resolvedLatest)
                     val savedId = finalEntity.id
-                    if (_editingState.value?.sessionId == latest.sessionId) initialSnapshot = resolvedLatest.copy(originalId = savedId)
                     latestNotesCache[savedId] = finalEntity
-                    _editingState.update { active ->
-                        if (active?.sessionId == latest.sessionId) active.copy(originalId = savedId, storageRevision = finalEntity.updatedAt)
-                        else active
+                    withContext(Dispatchers.Main) publishAutosave@{
+                        val active = _editingState.value?.takeIf { it.sessionId == latest.sessionId } ?: return@publishAutosave
+                        initialSnapshot = resolvedLatest.copy(originalId = savedId)
+                        _editingState.value = active.copy(originalId = savedId, storageRevision = finalEntity.updatedAt)
+                        _saveStatus.value = NoteSaveStatus.Saved(savedId)
                     }
-                    _saveStatus.value = NoteSaveStatus.Saved(savedId)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e("NotesViewModel", "Failed to autosave note", e)
@@ -2385,7 +2419,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         if (active?.sessionId == editor.sessionId && sameArchiveDraft(active, editor)) {
                             _editingState.value = null
                             initialSnapshot = null
-                            pendingNewNoteId = 0L
                             resetUndoHistory()
                             editorClosed = true
                         } else if (active?.sessionId == editor.sessionId) {
@@ -2400,9 +2433,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                                         VaultArchiveDeposit.encrypt(getApplication(), buildEntityFromState(later), deposit)
                                     else VaultPayloadEncryptor.encryptNotePayload(buildEntityFromState(later), key, getApplication())
                                     pendingVaultDraftInMemory = encrypted
-                                    persistPendingVaultDraft(encrypted, requireEmpty = true)
+                                    if (pendingPlainVaultDraft === later) pendingPlainVaultDraft = null
+                                    persistPendingVaultDraft(encrypted, later.storageRevision)
                                     pendingVaultDraftInMemory = null
-                                    pendingPlainVaultDraft = null
                                 }
                                 recoverySaved = true
                                 throw IllegalStateException("Note archived. Later changes were saved as a recovery draft. Unlock Archive to recover them.")
@@ -2436,7 +2469,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                                     VaultArchiveDeposit.encrypt(getApplication(), buildEntityFromState(draft), deposit)
                                 else VaultPayloadEncryptor.encryptNotePayload(buildEntityFromState(draft), key, getApplication())
                                 pendingVaultDraftInMemory = encrypted
-                                persistPendingVaultDraft(encrypted, requireEmpty = true)
+                                persistPendingVaultDraft(encrypted, draft.storageRevision)
                                 pendingVaultDraftInMemory = null
                                 pendingPlainVaultDraft = null
                             }

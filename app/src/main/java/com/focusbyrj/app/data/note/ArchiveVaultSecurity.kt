@@ -21,7 +21,6 @@ import java.security.SecureRandom
 import java.util.Arrays
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
-import kotlin.math.max
 
 /** PIN-derived KEK wraps a stable VDK. Only a domain-separated one-way verifier is retained.
  * Recovery and separately authorized unattended backups can also recover the VDK.
@@ -39,6 +38,8 @@ object ArchiveVaultSecurity {
     private const val CURRENT_KDF = "argon2id-verifier-v2"
     private const val KEY_FAILED_ATTEMPTS = "failed_attempts_count"
     private const val KEY_LOCKOUT_UNTIL = "lockout_until_epoch_ms"
+    private const val KEY_LOCKOUT_ELAPSED = "lockout_until_elapsed_ms"
+    private const val KEY_LOCKOUT_BOOT = "lockout_boot_count"
     private const val KEY_RECOVERY_CIPHERTEXT = "rec_ciphertext"
     private const val KEY_RECOVERY_IV = "rec_iv"
     private const val KEY_RECOVERY_SALT = "rec_salt"
@@ -474,21 +475,8 @@ object ArchiveVaultSecurity {
         }
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val elapsed = android.os.SystemClock.elapsedRealtime()
-
-        // 1. Check brute-force lockout status (immune to device clock manipulation)
-        if (elapsed < inMemoryLockoutElapsed) {
-            val remainingSec = minOf(300L, max(1L, (inMemoryLockoutElapsed - elapsed + 999L) / 1000L))
-            return VerifyResult.LockedOut(remainingSec)
-        }
-
-        val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
-        if (now < lockoutUntil) {
-            val remainingSec = minOf(300L, max(1L, (lockoutUntil - now + 999L) / 1000L))
-            inMemoryLockoutElapsed = elapsed + (remainingSec * 1000L)
-            return VerifyResult.LockedOut(remainingSec)
-        }
+        val remainingLockout = getRemainingLockoutSeconds(appContext)
+        if (remainingLockout > 0L) return VerifyResult.LockedOut(remainingLockout)
 
         // 2. Validate input format
         if (inputPin.length != 6 || !inputPin.all { it.isDigit() }) {
@@ -539,12 +527,14 @@ object ArchiveVaultSecurity {
                 }
 
                 return if (lockoutDurationSec > 0L) {
-                    inMemoryLockoutElapsed = elapsed + (lockoutDurationSec * 1000L)
-                    val lockoutEnd = now + (lockoutDurationSec * 1000L)
-                    editor.putLong(KEY_LOCKOUT_UNTIL, lockoutEnd).commit()
+                    val durationMs = lockoutDurationSec * 1000L
+                    inMemoryLockoutElapsed = android.os.SystemClock.elapsedRealtime() + durationMs
+                    check(editor.putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + durationMs)
+                        .putLong(KEY_LOCKOUT_ELAPSED, inMemoryLockoutElapsed)
+                        .putInt(KEY_LOCKOUT_BOOT, lockoutBootCount(appContext)).commit())
                     VerifyResult.LockedOut(lockoutDurationSec)
                 } else {
-                    editor.commit()
+                    check(editor.commit())
                     // clamp to 0 to prevent negative "remaining attempts" display
                     VerifyResult.Incorrect(remainingAttempts = maxOf(0, 5 - currentAttempts))
                 }
@@ -564,20 +554,24 @@ object ArchiveVaultSecurity {
      * Gets the remaining lockout time in seconds, or 0 if not locked out.
      */
     fun getRemainingLockoutSeconds(context: Context): Long {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val elapsed = android.os.SystemClock.elapsedRealtime()
-        if (elapsed < inMemoryLockoutElapsed) {
-            return minOf(300L, max(1L, (inMemoryLockoutElapsed - elapsed + 999L) / 1000L))
+        val wallDeadline = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
+        val durableRemaining = when {
+            wallDeadline <= 0L -> 0L
+            prefs.getInt(KEY_LOCKOUT_BOOT, -1) == lockoutBootCount(app) ->
+                prefs.getLong(KEY_LOCKOUT_ELAPSED, 0L) - elapsed
+            // Legacy and previous-boot deadlines have only a wall-clock reference.
+            else -> wallDeadline - System.currentTimeMillis()
         }
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
-        val now = System.currentTimeMillis()
-        if (now < lockoutUntil) {
-            val remainingSec = minOf(300L, max(1L, (lockoutUntil - now + 999L) / 1000L))
-            inMemoryLockoutElapsed = elapsed + (remainingSec * 1000L)
-            return remainingSec
-        }
-        return 0L
+        val remainingMs = maxOf(inMemoryLockoutElapsed - elapsed, durableRemaining).coerceIn(0L, 300_000L)
+        return (remainingMs + 999L) / 1000L
     }
+
+    private fun lockoutBootCount(context: Context): Int = android.provider.Settings.Global.getInt(
+        context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0
+    )
 
     private fun changeVaultProtection(context: Context, change: () -> Boolean): Boolean =
         kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {

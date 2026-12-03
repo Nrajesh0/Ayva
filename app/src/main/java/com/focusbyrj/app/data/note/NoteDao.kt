@@ -109,7 +109,7 @@ interface NoteDao {
     }
 
     @androidx.room.Transaction
-    suspend fun compareAndSave(note: NoteEntity, expected: Long): NoteEntity? {
+    suspend fun compareAndSave(note: NoteEntity, expected: Long, vaultKey: ByteArray? = null): NoteEntity? {
         val current = getNoteByIdSync(note.id) ?: return null
         if (current.updatedAt != expected) return null
         val saved = note.copy(
@@ -117,14 +117,33 @@ interface NoteDao {
             sortPosition = current.sortPosition,
             updatedAt = maxOf(note.updatedAt, expected + 1)
         )
-        return if (updateNoteUnchecked(saved) == 1) saved else null
+        MediaRetirement.beforeChange(current, saved, vaultKey)
+        return if (updateNoteStored(saved) == 1) saved else null
+    }
+
+    @androidx.room.Transaction
+    suspend fun updateLabels(
+        transform: (NoteEntity) -> NoteEntity?,
+        persistSettings: () -> Unit
+    ): Map<Long, Pair<Long, Long>> {
+        val revisions = mutableMapOf<Long, Pair<Long, Long>>()
+        for (current in getAllNotesList()) {
+            val updated = transform(current) ?: continue
+            val saved = checkNotNull(compareAndSave(updated, current.updatedAt)) { "A note changed during label editing." }
+            revisions[current.id] = current.updatedAt to saved.updatedAt
+        }
+        persistSettings()
+        return revisions
     }
 
     @androidx.room.Transaction
     suspend fun editChecklistItem(id: Long, itemId: String, remove: Boolean): NoteEntity? {
         val current = getNoteByIdSync(id) ?: return null
-        if (current.isArchived || current.isTrashed || !current.isChecklist) return null
-        val items = current.getChecklistItems().mapNotNull { item ->
+        if (current.isArchived || current.isTrashed || !current.isChecklist ||
+            com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(current)) return null
+        val existing = current.getChecklistItems()
+        if (existing.none { it.id == itemId }) return null
+        val items = existing.mapNotNull { item ->
             if (item.id != itemId) item else if (remove) null else item.copy(isChecked = !item.isChecked)
         }
         val (pending, done) = items.partition { !it.isChecked }
@@ -140,7 +159,22 @@ interface NoteDao {
      * use [softDeleteNote] or [updateTrashStatus] instead.
      */
     @Query("DELETE FROM keep_notes WHERE id = :id AND isTrashed = 1 AND updatedAt = :revision AND trashedAt IS :trashedAt AND createdAt = :createdAt")
-    suspend fun deleteReviewed(id: Long, revision: Long, trashedAt: Long?, createdAt: Long): Int
+    suspend fun deleteReviewedRow(id: Long, revision: Long, trashedAt: Long?, createdAt: Long): Int
+
+    @androidx.room.Transaction
+    suspend fun deleteReviewed(id: Long, revision: Long, trashedAt: Long?, createdAt: Long, vaultKey: ByteArray? = null): Int {
+        val stored = getNoteByIdSync(id) ?: return 0
+        val deleted = deleteReviewedRow(id, revision, trashedAt, createdAt)
+        if (deleted == 1) MediaRetirement.beforeChange(stored, null, vaultKey)
+        return deleted
+    }
+
+    @androidx.room.Transaction
+    suspend fun deleteReviewedTrash(notes: List<NoteEntity>, vaultKey: ByteArray?) {
+        for (note in notes) {
+            deleteReviewed(note.id, note.updatedAt, note.trashedAt, note.createdAt, vaultKey)
+        }
+    }
 
     @Delete
     suspend fun deleteNoteStored(note: NoteEntity)
@@ -167,13 +201,8 @@ interface NoteDao {
     @Query("DELETE FROM keep_notes WHERE id IN (:ids)")
     suspend fun hardDeleteNotesByIds(ids: List<Long>)
 
-    /**
-     * Used by safe backup restore: deletes rows NOT present in the restored set
-     * ONLY inside a withTransaction block, AFTER all restored rows have been inserted.
-     * This guarantees atomicity — if the delete step fails, the insert is rolled back.
-     */
-    @Query("DELETE FROM keep_notes WHERE id NOT IN (:ids)")
-    suspend fun deleteNotesNotIn(ids: List<Long>)
+    @Query("SELECT id FROM keep_notes")
+    suspend fun getNoteIds(): List<Long>
 
     /**
      * Returns trashed notes older than [cutoffMs] for 30-day auto-purge.

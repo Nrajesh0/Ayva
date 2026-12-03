@@ -80,7 +80,7 @@ object BackupRestoreManager {
         "focus_stats_prefs",
         "daily_learning_quests_prefs",
         "aptitude_economy_prefs",
-        "custom_category_prefs",
+        com.focusbyrj.app.util.CustomCategoryManager.PREFS_NAME,
         "focus_app_prefs",
         "usage_break_tracker_prefs",
         "summary_quotes_deck",
@@ -819,14 +819,12 @@ object BackupRestoreManager {
             if (cleanRestore) {
                 noteDb.withTransaction {
                     // Include IDs assigned to legacy records that did not carry an ID.
-                    val restoredIds = noteEntities.sortedBy { it.id == 0L }.map { note ->
-                        noteDb.noteDao().insertNote(note).also { if (note.id > 0) restoredNoteIds[note.id] = it }
+                    val dao = noteDb.noteDao()
+                    val oldIds = dao.getNoteIds()
+                    val restoredIds = noteEntities.sortedBy { it.id == 0L }.mapTo(hashSetOf()) { note ->
+                        dao.insertNote(note).also { if (note.id > 0) restoredNoteIds[note.id] = it }
                     }
-                    if (restoredIds.isNotEmpty()) {
-                        noteDb.noteDao().deleteNotesNotIn(restoredIds)
-                    } else {
-                        noteDb.noteDao().deleteAllNotes()
-                    }
+                    oldIds.filterNot(restoredIds::contains).chunked(500).forEach { dao.hardDeleteNotesByIds(it) }
                 }
             } else {
                 noteEntities.forEachIndexed { index, note ->
@@ -874,8 +872,8 @@ object BackupRestoreManager {
                 }
 
                 // 6. Restore Schedules
-                for (i in 0 until schedArray.length()) {
-                    val obj = schedArray.getJSONObject(i)
+                for (obj in (0 until schedArray.length()).map { schedArray.getJSONObject(it) }
+                    .sortedBy { cleanRestore && it.optLong("id", 0L) == 0L }) {
                     val schedule = FocusSchedule(
                         id = if (cleanRestore) obj.optInt("id", 0) else 0,
                         name = obj.optString("name", "Focus Schedule"),
@@ -896,8 +894,8 @@ object BackupRestoreManager {
                 }
 
                 // 7. Restore Tasks
-                for (i in 0 until taskArray.length()) {
-                    val obj = taskArray.getJSONObject(i)
+                for (obj in (0 until taskArray.length()).map { taskArray.getJSONObject(it) }
+                    .sortedBy { cleanRestore && it.optLong("id", 0L) == 0L }) {
                     val task = Task(
                         id = if (cleanRestore) obj.optLong("id", 0L) else 0L,
                         title = obj.getString("title"),
@@ -928,8 +926,8 @@ object BackupRestoreManager {
 
                 // 8. Restore Habits
                 val idMapping = restoredHabitIds
-                for (i in 0 until habitArray.length()) {
-                    val obj = habitArray.getJSONObject(i)
+                for (obj in (0 until habitArray.length()).map { habitArray.getJSONObject(it) }
+                    .sortedBy { cleanRestore && it.optLong("id", 0L) == 0L }) {
                     val origId = obj.optLong("id", 0L)
                     val habit = Habit(
                         id = if (cleanRestore) origId else 0L,
@@ -1144,6 +1142,10 @@ object BackupRestoreManager {
                     }
                     if (prefName == com.focusbyrj.app.util.CompletedTaskHistoryManager.PREFS_NAME) {
                         com.focusbyrj.app.util.CompletedTaskHistoryManager.restorePortable(app, pObj, cleanRestore, taskIdMapping)
+                        continue
+                    }
+                    if (prefName == com.focusbyrj.app.util.CustomCategoryManager.PREFS_NAME) {
+                        com.focusbyrj.app.util.CustomCategoryManager.restore(app, pObj, cleanRestore)
                         continue
                     }
                     if (prefName == "exam_countdowns") {
@@ -1607,7 +1609,7 @@ object BackupRestoreManager {
     }
 
     private fun remapMediaPath(path: String, destinations: Map<String, File>): String {
-        if (path.isBlank()) return path
+        if (path.isBlank() || com.focusbyrj.app.data.note.NoteMediaInventory.isExternalReference(path)) return path
         val relative = noteMediaRelativePath(path)
         return checkNotNull(destinations[relative]) { "Backup is missing a referenced attachment" }.absolutePath
     }

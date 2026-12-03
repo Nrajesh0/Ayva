@@ -68,9 +68,14 @@ object DatabaseKeyProvider {
                     } catch (e: Exception) {
                         lastException = e
                         Log.w(TAG, "KeyStore decryption attempt $attempt failed, retrying...", e)
+                    }
+                    if (attempt < MAX_DECRYPT_RETRIES) {
                         try {
                             Thread.sleep(50L * attempt)
-                        } catch (_: InterruptedException) {}
+                        } catch (interrupted: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw SecurityException("Database key retrieval was interrupted", interrupted)
+                        }
                     }
                 }
                 Log.e(TAG, "KeyStore decryption failed after retries. Fail-closed security enforced.", lastException)

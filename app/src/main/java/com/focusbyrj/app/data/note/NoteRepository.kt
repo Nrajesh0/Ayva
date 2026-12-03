@@ -75,39 +75,41 @@ class NoteRepository(
         data class Failure(val message: String, val cause: Throwable? = null) : SaveResult()
     }
 
-    suspend fun saveNoteResult(note: NoteEntity, expectedUpdatedAt: Long? = note.updatedAt.takeIf { note.id > 0L }): SaveResult = try {
-        if (note.isArchived && !VaultPayloadEncryptor.isVaultEncrypted(note)) {
-            val isLocked = if (context != null) {
-                ArchiveVaultSecurity.getVaultStatus(context) == ArchiveVaultSecurity.VaultStatus.ENABLED &&
-                        ArchiveVaultSecurity.getActiveVaultSubKey() == null
-            } else {
-                false
-            }
-            if (isLocked) {
-                SaveResult.Locked("Cannot save archived note in plaintext: Secret Archive Vault is enabled and locked.")
-            } else {
-                val entityToSave = try {
-                    VaultPayloadEncryptor.encryptNotePayload(note, context = context)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    return SaveResult.Corrupt("Failed to encrypt vault note payload", e)
+    suspend fun saveNoteResult(note: NoteEntity, expectedUpdatedAt: Long? = note.updatedAt.takeIf { note.id > 0L }): SaveResult {
+        return try {
+            if (note.isArchived && !VaultPayloadEncryptor.isVaultEncrypted(note)) {
+                com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+                    val vaultKey = ArchiveVaultSecurity.getActiveVaultSubKey()
+                    try {
+                        if (vaultKey == null && context != null &&
+                            ArchiveVaultSecurity.getVaultStatus(context) == ArchiveVaultSecurity.VaultStatus.ENABLED
+                        ) return@shared SaveResult.Locked("Cannot save archived note in plaintext: Secret Archive Vault is enabled and locked.")
+                        val entityToSave = try {
+                            VaultPayloadEncryptor.encryptNotePayload(note, vaultKey, context)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            return@shared SaveResult.Corrupt("Failed to encrypt vault note payload", e)
+                        }
+                        doSaveEntity(entityToSave, expectedUpdatedAt, vaultKey)
+                    } finally {
+                        vaultKey?.fill(0)
+                    }
                 }
-                doSaveEntity(entityToSave, expectedUpdatedAt)
+            } else {
+                doSaveEntity(note, expectedUpdatedAt)
             }
-        } else {
-            doSaveEntity(note, expectedUpdatedAt)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: android.database.sqlite.SQLiteFullException) {
+            Log.e(TAG, "Storage full in saveNoteResult", e)
+            SaveResult.StorageUnavailable(e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in saveNoteResult", e)
+            SaveResult.Failure(e.message ?: "Failed to save note", e)
         }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: android.database.sqlite.SQLiteFullException) {
-        Log.e(TAG, "Storage full in saveNoteResult", e)
-        SaveResult.StorageUnavailable(e)
-    } catch (e: Exception) {
-        Log.e(TAG, "Error in saveNoteResult", e)
-        SaveResult.Failure(e.message ?: "Failed to save note", e)
     }
 
-    private suspend fun doSaveEntity(entity: NoteEntity, expectedUpdatedAt: Long?): SaveResult {
+    private suspend fun doSaveEntity(entity: NoteEntity, expectedUpdatedAt: Long?, vaultKey: ByteArray? = null): SaveResult {
         return if (entity.id == 0L) {
             val newId = noteDao.insertNote(entity)
             if (newId <= 0L) {
@@ -116,7 +118,7 @@ class NoteRepository(
                 SaveResult.Saved(newId, entity.updatedAt)
             }
         } else if (expectedUpdatedAt != null) {
-            val saved = noteDao.compareAndSave(entity, expectedUpdatedAt)
+            val saved = noteDao.compareAndSave(entity, expectedUpdatedAt, vaultKey)
             if (saved == null && noteDao.getNoteByIdSync(entity.id) == null) SaveResult.Failure("Note ${entity.id} was not found to update")
             else if (saved == null) SaveResult.Conflict("This note changed elsewhere. Your draft is retained; reopen the latest note before merging changes.")
             else SaveResult.Saved(saved.id, saved.updatedAt)
@@ -150,7 +152,14 @@ class NoteRepository(
     }
 
     suspend fun deletePermanently(note: NoteEntity) {
-        check(noteDao.deleteReviewed(note.id, note.updatedAt, note.trashedAt, note.createdAt) == 1) { "Trash changed. Review the notes again." }
+        val key = ArchiveVaultSecurity.getActiveVaultSubKey()
+        try {
+            check(noteDao.deleteReviewed(note.id, note.updatedAt, note.trashedAt, note.createdAt, key) == 1) {
+                "Trash changed. Review the notes again."
+            }
+        } finally {
+            key?.fill(0)
+        }
     }
 
     suspend fun togglePin(id: Long, currentPinned: Boolean) {
@@ -263,76 +272,59 @@ class NoteRepository(
     }
 
     suspend fun emptyTrash(context: android.content.Context? = null) {
-        val ctx = context ?: this.context
-        if (ctx != null) {
-            val snapshotPath = DataSafetyManager.writePreOpSnapshot(ctx, noteDao, "emptyTrash")
-            if (snapshotPath == null) {
-                throw IllegalStateException("Pre-operation snapshot failed; aborting emptyTrash to prevent data loss.")
-            }
-        } else {
-            throw IllegalStateException("emptyTrash requires a valid Context for pre-op safety snapshot.")
-        }
-        noteDao.emptyTrash()
-    }
-
-    suspend fun renameLabel(oldLabel: String, newLabel: String) {
+        val ctx = checkNotNull(context ?: this.context) { "emptyTrash requires a valid Context for pre-op safety snapshot." }
+        val key = ArchiveVaultSecurity.getActiveVaultSubKey()
         try {
-            val subKey = ArchiveVaultSecurity.getActiveVaultSubKey()
-            val allNotes = noteDao.getAllNotesList()
-            allNotes.forEach { rawNote ->
-                val isEncrypted = VaultPayloadEncryptor.isVaultEncrypted(rawNote)
-                val note = if (isEncrypted && subKey != null) {
-                    VaultPayloadEncryptor.decryptNotePayload(rawNote, subKey)
-                } else {
-                    rawNote
+            com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+                val reviewed = noteDao.getTrashedNotesSync()
+                if (reviewed.isEmpty()) return@shared
+                checkNotNull(DataSafetyManager.writePreOpSnapshot(ctx, noteDao, "emptyTrash")) {
+                    "Pre-operation snapshot failed. Trash was retained."
                 }
-                val labels = note.getLabels().toMutableList()
-                val index = labels.indexOfFirst { it.equals(oldLabel, ignoreCase = true) }
-                if (index != -1) {
-                    labels[index] = newLabel.trim()
-                    val array = org.json.JSONArray()
-                    labels.distinct().forEach { array.put(it) }
-                    val updatedPlain = note.copy(labelsJson = array.toString(), updatedAt = System.currentTimeMillis())
-                    val finalNote = if (isEncrypted && subKey != null) {
-                        VaultPayloadEncryptor.encryptNotePayload(updatedPlain, subKey)
-                    } else {
-                        updatedPlain
-                    }
-                    check(noteDao.compareAndSave(finalNote, rawNote.updatedAt) != null) { "Note changed during label editing" }
-                }
+                noteDao.deleteReviewedTrash(reviewed, key)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in renameLabel", e)
+        } finally {
+            key?.fill(0)
         }
     }
 
-    suspend fun deleteLabel(label: String) {
+    suspend fun renameLabel(oldLabel: String, newLabel: String) = changeLabel(oldLabel, newLabel.trim())
+
+    suspend fun deleteLabel(label: String) = changeLabel(label, null)
+
+    internal suspend fun changeLabel(
+        oldLabel: String,
+        newLabel: String?,
+        persistSettings: () -> Unit = {}
+    ): Map<Long, Pair<Long, Long>> {
+        val subKey = ArchiveVaultSecurity.getActiveVaultSubKey()
         try {
-            val subKey = ArchiveVaultSecurity.getActiveVaultSubKey()
-            val allNotes = noteDao.getAllNotesList()
-            allNotes.forEach { rawNote ->
-                val isEncrypted = VaultPayloadEncryptor.isVaultEncrypted(rawNote)
-                val note = if (isEncrypted && subKey != null) {
-                    VaultPayloadEncryptor.decryptNotePayload(rawNote, subKey)
-                } else {
-                    rawNote
+            return noteDao.updateLabels(transform = { rawNote ->
+                val note = when (val result = VaultPayloadEncryptor.tryDecryptNotePayload(rawNote, subKey)) {
+                    is VaultPayloadEncryptor.DecryptionResult.Success -> result.note
+                    is VaultPayloadEncryptor.DecryptionResult.NotEncrypted -> result.note
+                    VaultPayloadEncryptor.DecryptionResult.VaultLocked -> error("Unlock the archive before changing labels across notes.")
+                    else -> error("A private note could not be read. No labels were changed.")
                 }
-                val labels = note.getLabels().toMutableList()
-                val removed = labels.removeAll { it.equals(label, ignoreCase = true) }
-                if (removed) {
-                    val array = org.json.JSONArray()
-                    labels.distinct().forEach { array.put(it) }
-                    val updatedPlain = note.copy(labelsJson = array.toString(), updatedAt = System.currentTimeMillis())
-                    val finalNote = if (isEncrypted && subKey != null) {
-                        VaultPayloadEncryptor.encryptNotePayload(updatedPlain, subKey)
-                    } else {
-                        updatedPlain
-                    }
-                    check(noteDao.compareAndSave(finalNote, rawNote.updatedAt) != null) { "Note changed during label editing" }
+                val labels = note.getLabels()
+                val updated = changeNoteLabels(labels, oldLabel, newLabel)
+                if (updated == labels) null else {
+                    val plain = note.copy(labelsJson = org.json.JSONArray(updated).toString(), updatedAt = System.currentTimeMillis())
+                    if (VaultPayloadEncryptor.isVaultEncrypted(rawNote)) {
+                        VaultPayloadEncryptor.encryptNotePayload(plain, subKey).also {
+                            check(VaultPayloadEncryptor.isVaultEncrypted(it)) { "Could not protect the updated private note." }
+                        }
+                    } else plain
                 }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in deleteLabel", e)
+            }, persistSettings = persistSettings)
+        } finally {
+            subKey?.fill(0)
         }
     }
+}
+
+internal fun changeNoteLabels(labels: List<String>, oldLabel: String, newLabel: String?): List<String> {
+    if (labels.none { it.equals(oldLabel, ignoreCase = true) }) return labels
+    return labels.mapNotNull { if (it.equals(oldLabel, ignoreCase = true)) newLabel else it }
+        .distinctBy { it.lowercase(java.util.Locale.ROOT) }
 }

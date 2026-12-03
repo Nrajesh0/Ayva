@@ -19,7 +19,8 @@ class TaskActionReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (com.focusbyrj.app.util.backup.MaintenanceGate.isBusy) {
+        if (com.focusbyrj.app.util.backup.MaintenanceGate.isBusy ||
+            com.focusbyrj.app.util.backup.MaintenanceGate.recoveryRequired) {
             android.widget.Toast.makeText(context, "Data maintenance is in progress. Please try again shortly.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }

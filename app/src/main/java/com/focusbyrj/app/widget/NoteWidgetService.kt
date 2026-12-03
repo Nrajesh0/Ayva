@@ -75,61 +75,13 @@ class NoteWidgetRemoteViewsFactory(
             val widgetConfig = NoteWidgetConfigHelper.getConfig(context, appWidgetId)
             val noteDao = NoteDatabase.getInstance(context).noteDao()
 
-            val targetNote = runBlocking {
-                if (widgetConfig.filterMode == NoteWidgetFilterMode.SPECIFIC && widgetConfig.specificNoteId != null) {
-                    val specific = noteDao.getNoteByIdSync(widgetConfig.specificNoteId!!)
-                    if (specific != null && !specific.isArchived && !specific.isTrashed) {
-                        specific
-                    } else {
-                        null
-                    }
-                } else {
-                    val rawNotes = when (widgetConfig.filterMode) {
-                        NoteWidgetFilterMode.NOTES -> noteDao.getTextNotesSync()
-                        NoteWidgetFilterMode.CHECKLISTS -> noteDao.getChecklistNotesSync()
-                        NoteWidgetFilterMode.PINNED -> noteDao.getPinnedNotesSync()
-                        NoteWidgetFilterMode.SPECIFIC -> emptyList()
-                        else -> noteDao.getAllActiveNotesSync()
-                    }
-
-                    // Apply the exact same sort order as NoteWidgetProvider to guarantee header/content sync
-                    val sortedNotes = when (widgetConfig.sortBy) {
-                        NoteWidgetSortBy.RECENTLY_UPDATED -> rawNotes.sortedByDescending { it.updatedAt }
-                        NoteWidgetSortBy.RECENTLY_CREATED -> rawNotes.sortedByDescending { it.createdAt }
-                        NoteWidgetSortBy.PINNED_FIRST -> rawNotes.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt })
-                        NoteWidgetSortBy.ALPHABETICAL -> rawNotes.sortedBy { it.title.lowercase() }
-                    }.filter { note ->
-                        val cached = com.focusbyrj.app.ui.screens.notes.NotesViewModel.latestNotesCache[note.id]
-                        if (cached != null && cached.updatedAt >= note.updatedAt) {
-                            !cached.isTrashed && !cached.isArchived
-                        } else {
-                            !note.isTrashed && !note.isArchived
-                        }
-                    }
-
-                    if (sortedNotes.isNotEmpty()) {
-                        val currentNoteId = NoteWidgetConfigHelper.getCurrentNoteId(context, appWidgetId)
-                        val noteById = if (currentNoteId != null) sortedNotes.find { it.id == currentNoteId } else null
-                        if (noteById != null) {
-                            noteById
-                        } else {
-                            val index = NoteWidgetConfigHelper.getCurrentIndex(context, appWidgetId).coerceAtLeast(0)
-                            val safeIndex = index % sortedNotes.size
-                            sortedNotes[safeIndex]
-                        }
-                    } else {
-                        null
-                    }
+            val resolvedNote = runBlocking {
+                val notes = NoteWidgetConfigHelper.matchingNotes(noteDao, widgetConfig)
+                val current = NoteWidgetConfigHelper.getCurrentNoteId(context, appWidgetId)
+                notes.firstOrNull { it.id == current } ?: if (notes.isEmpty()) null else {
+                    val index = NoteWidgetConfigHelper.getCurrentIndex(context, appWidgetId).coerceAtLeast(0)
+                    notes[index % notes.size]
                 }
-            }
-
-            val cached = if (targetNote != null) com.focusbyrj.app.ui.screens.notes.NotesViewModel.latestNotesCache[targetNote.id] else null
-            val resolvedNote = if (cached != null && !cached.isTrashed && !cached.isArchived && cached.updatedAt >= (targetNote?.updatedAt ?: 0L)) {
-                cached
-            } else if (targetNote != null && !targetNote.isTrashed && !targetNote.isArchived) {
-                targetNote
-            } else {
-                null
             }
 
             val checklistItems: List<ChecklistItem>

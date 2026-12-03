@@ -112,6 +112,8 @@ object BubbleChatManager {
     private val stateLock = Any()
     private val persistenceMutex = Mutex()
     private val beforeLoad = mutableListOf<(List<PersistedChatMessage>) -> List<PersistedChatMessage>>()
+    private var history = emptyList<PersistedChatMessage>()
+    private var persistedHistory = emptyList<PersistedChatMessage>()
     private var revision = 0L
     private var persistedRevision = -1L
     @Volatile internal var generation = 0L
@@ -191,10 +193,10 @@ object BubbleChatManager {
         after.forEach { message ->
             if (previous[message.id] != message) result[message.id] = message
         }
-        return result.values.toList().takeLast(50)
+        return result.values.toList()
     }
 
-    private fun trim(messages: List<PersistedChatMessage>) = messages.distinctBy { it.id }.takeLast(50)
+    private fun publishHistory() { _messagesFlow.value = history.takeLast(50) }
 
     // All Room reads/writes share this mutex, including the initial read. Memory
     // mutations use stateLock and are replayed over the initial DB snapshot.
@@ -211,10 +213,11 @@ object BubbleChatManager {
         }
         val original = db.chatDao().getAllMessagesSync().map { it.toPersistedChatMessage() }
         synchronized(stateLock) {
-            val merged = trim(beforeLoad.fold(original) { list, change -> change(list) })
-            if (beforeLoad.isEmpty() && merged == original) persistedRevision = revision
+            persistedHistory = original
+            history = beforeLoad.fold(original) { list, change -> change(list).distinctBy { it.id } }
+            if (history == original) persistedRevision = revision
             beforeLoad.clear()
-            _messagesFlow.value = merged
+            publishHistory()
             isInitialized = true
             _loaded.value = true
         }
@@ -222,11 +225,20 @@ object BubbleChatManager {
 
     private suspend fun persistLocked(context: Context) {
         val snapshot = synchronized(stateLock) {
-            if (persistedRevision == revision) null else revision to _messagesFlow.value
+            if (persistedRevision == revision) null else Triple(revision, persistedHistory, history)
         } ?: return
-        AyvaChatDatabase.getDatabase(context.applicationContext).chatDao()
-            .syncAllMessages(snapshot.second.map { it.toEntity() })
-        synchronized(stateLock) { persistedRevision = snapshot.first }
+        val (targetRevision, previous, current) = snapshot
+        val previousById = previous.associateBy { it.id }
+        val currentIds = current.mapTo(hashSetOf()) { it.id }
+        val removed = previousById.keys.filterNot(currentIds::contains)
+        val changed = current.filter { previousById[it.id] != it }.map { it.toEntity() }
+        if (removed.isNotEmpty() || changed.isNotEmpty()) {
+            AyvaChatDatabase.getDatabase(context.applicationContext).chatDao().applyChanges(removed, changed)
+        }
+        synchronized(stateLock) {
+            persistedRevision = targetRevision
+            persistedHistory = current
+        }
     }
 
     private fun persist(context: Context) {
@@ -274,7 +286,9 @@ object BubbleChatManager {
                 persistedRevision = -1L
                 isInitialized = false
                 _loaded.value = false
-                _messagesFlow.value = emptyList()
+                history = emptyList()
+                persistedHistory = emptyList()
+                publishHistory()
                 initLatch.set(true)
             }
             try { loadLocked(context.applicationContext) }
@@ -292,9 +306,10 @@ object BubbleChatManager {
         synchronized(stateLock) {
             if (expectedGeneration != null && expectedGeneration != generation) return
             if (!isInitialized) beforeLoad.add(change)
-            val next = trim(change(_messagesFlow.value))
-            if (next != _messagesFlow.value || !isInitialized) {
-                _messagesFlow.value = next
+            val next = change(history).distinctBy { it.id }
+            if (next != history || !isInitialized) {
+                history = next
+                publishHistory()
                 revision++
             }
         }

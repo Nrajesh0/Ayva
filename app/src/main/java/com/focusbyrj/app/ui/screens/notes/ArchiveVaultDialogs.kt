@@ -63,8 +63,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import com.focusbyrj.app.util.sync.VaultCryptoEngine
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
@@ -928,7 +926,7 @@ fun ArchiveVaultFirstTimeDialog(
                 val mnemonicWords = remember { VaultCryptoEngine.generate12WordMnemonic() }
                 var hasConfirmedBackup by remember { mutableStateOf(false) }
                 var isCopied by remember { mutableStateOf(false) }
-                val clipboardManager = LocalClipboardManager.current
+                val context = LocalContext.current
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1051,7 +1049,7 @@ fun ArchiveVaultFirstTimeDialog(
 
                     OutlinedButton(
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(mnemonicWords.joinToString(" ")))
+                            copyRecoveryPhrase(context, mnemonicWords)
                             isCopied = true
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
@@ -1593,7 +1591,6 @@ fun ArchiveVaultExportPhraseDialog(
     onMarkBackedUp: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1756,7 +1753,7 @@ fun ArchiveVaultExportPhraseDialog(
             ) {
                 OutlinedButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(phraseWords.joinToString(" ")))
+                        copyRecoveryPhrase(context, phraseWords)
                         isCopied = true
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
@@ -2178,4 +2175,14 @@ fun ArchiveVaultDisableConfirmDialog(
         description = "Enter your current PIN to remove passcode protection from Archive.",
         showCancelButton = true
     )
+}
+
+
+private fun copyRecoveryPhrase(context: android.content.Context, words: List<String>) {
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    val clip = android.content.ClipData.newPlainText("Vault recovery phrase", words.joinToString(" "))
+    clip.description.extras = android.os.PersistableBundle().apply {
+        putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    clipboard.setPrimaryClip(clip)
 }

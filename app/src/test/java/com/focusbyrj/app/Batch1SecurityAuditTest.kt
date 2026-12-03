@@ -552,6 +552,16 @@ class Batch1SecurityAuditTest {
         val encNote = VaultPayloadEncryptor.encryptNotePayload(note, subKey)
         kotlinx.coroutines.runBlocking { noteDb.noteDao().insertNote(encNote) }
 
+        val activeId = kotlinx.coroutines.runBlocking {
+            noteDb.noteDao().insertNote(NoteEntity(title = "Active", labelsJson = """["Work","work"]"""))
+        }
+        ArchiveVaultSecurity.lockVault()
+        kotlinx.coroutines.runBlocking {
+            assertTrue(runCatching { repository.renameLabel("Work", "Career") }.isFailure)
+            assertEquals(listOf("Work", "work"), noteDb.noteDao().getNoteByIdSync(activeId)!!.getLabels())
+        }
+        assertTrue(ArchiveVaultSecurity.verifyPasscode(context, "223344") is ArchiveVaultSecurity.VerifyResult.Success)
+
         // Rename label "Work" -> "Career" while vault is unlocked
         kotlinx.coroutines.runBlocking { repository.renameLabel("Work", "Career") }
 

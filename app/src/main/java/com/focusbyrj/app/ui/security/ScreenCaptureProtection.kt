@@ -31,3 +31,14 @@ fun ComponentActivity.installScreenCaptureProtection() {
         }
     })
 }
+
+
+/** Use the window-level protection where allowed and keep touch filtering as a fallback. */
+fun ComponentActivity.installOverlayTouchProtection() {
+    window.decorView.filterTouchesWhenObscured = true
+    try {
+        window.setHideOverlayWindows(true)
+    } catch (_: SecurityException) {
+        android.util.Log.w("OverlayProtection", "Window overlay hiding is unavailable")
+    }
+}

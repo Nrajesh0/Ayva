@@ -64,6 +64,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
@@ -224,7 +226,7 @@ fun KeepNoteEditor(
     var showColorPicker by remember { mutableStateOf(false) }
     var showFontPicker by remember { mutableStateOf(true) }
     var showLabelDialog by remember { mutableStateOf(false) }
-    var showSketchDialog by remember { mutableStateOf(false) }
+    var showSketchDialog by androidx.compose.runtime.saveable.rememberSaveable(state.sessionId) { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var viewingImageUri by remember { mutableStateOf<String?>(null) }
@@ -919,9 +921,10 @@ fun KeepNoteEditor(
                                 .padding(bottom = 14.dp)
                         ) {
                             state.audioUris.forEach { audioUri ->
-                                val isPlaying = isAudioPlaying && activePlayingAudioPath == audioUri
-                                val curPos = if (isPlaying) audioPositionMs else 0
-                                val dur = if (isPlaying) audioDurationMs else 0
+                                val isActive = activePlayingAudioPath == audioUri
+                                val isPlaying = isAudioPlaying && isActive
+                                val curPos = if (isActive) audioPositionMs else 0
+                                val dur = if (isActive) audioDurationMs else 0
                                 AudioPlayerEditorItem(
                                     audioUri = audioUri,
                                     isPlaying = isPlaying,
@@ -1255,7 +1258,9 @@ fun KeepNoteEditor(
                                             newText = newText,
                                             spans = richSpans,
                                             pendingTypes = pendingTypingStyles,
-                                            pendingTextColor = selectedFontColorHex
+                                            pendingTextColor = selectedFontColorHex,
+                                            previousSelection = contentTfv.selection,
+                                            currentSelection = effectiveTfv.selection
                                         )
                                         richSpans = updatedSpans
                                         val updatedBlock = NotesnookBlock.Text(text = newText, spans = updatedSpans)
@@ -1310,7 +1315,7 @@ fun KeepNoteEditor(
                                 .defaultMinSize(minHeight = 260.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            blocks.forEachIndexed { index, block ->
+                            for ((index, block) in blocks.withIndex()) androidx.compose.runtime.key(block.id) {
                                 when (block) {
                                     is NotesnookBlock.Text -> {
                                         val blockId = block.id
@@ -1336,6 +1341,7 @@ fun KeepNoteEditor(
                                         BasicTextField(
                                             value = textVal,
                                             onValueChange = { newTfv ->
+                                                val previousSelection = textVal.selection
                                                 val enterHandled = NotesnookFormattingHelper.handleEnterKey(textVal, newTfv)
                                                 val eff = enterHandled ?: newTfv
                                                 textVal = eff
@@ -1358,7 +1364,9 @@ fun KeepNoteEditor(
                                                         newText = newT,
                                                         spans = block.spans,
                                                         pendingTypes = pendingTypingStyles,
-                                                        pendingTextColor = selectedFontColorHex
+                                                        pendingTextColor = selectedFontColorHex,
+                                                        previousSelection = previousSelection,
+                                                        currentSelection = eff.selection
                                                     )
                                                     val updatedBlock = block.copy(text = newT, spans = updatedS)
                                                     val newBlocks = blocks.toMutableList()
@@ -2377,6 +2385,15 @@ fun KeepNoteEditor(
                             .background(if (isDark) Color(0xFF3C3F46) else Color(0xFFD0D3DC))
                     )
 
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = onUndo, enabled = canUndo) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                        }
+                        IconButton(onClick = onRedo, enabled = canRedo) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                        }
+                    }
+
                     // Top Row: Note Title + Open/Zen Icon
                     val createdAtDate = remember(state.createdAt) { Date(state.createdAt) }
                     val updatedAtDate = remember(state.updatedAt) { Date(state.updatedAt) }
@@ -3113,6 +3130,7 @@ fun KeepNoteEditor(
         // ==========================================
         if (showSketchDialog) {
             KeepSketchDialog(
+                retainOnRotation = !state.isArchived,
                 onDismiss = { showSketchDialog = false },
                 onSaveDrawing = { bitmap ->
                     onAddDrawing(bitmap)
@@ -3160,6 +3178,7 @@ fun KeepNoteEditor(
         if (showExportSheet) {
             ArticleExportBottomSheet(
                 hasImageAttachments = state.imageUris.isNotEmpty(),
+                isArchived = state.isArchived,
                 title = state.title,
                 blocks = blocks,
                 content = contentTfv.text,
@@ -3219,7 +3238,8 @@ fun KeepNoteEditor(
                 imageUris = if (allImageUris.isNotEmpty()) allImageUris else listOf(viewingImageUri!!),
                 initialUri = viewingImageUri!!,
                 onDismiss = { viewingImageUri = null },
-                bottomInset = navBarBottom
+                bottomInset = navBarBottom,
+                privateImages = state.isArchived
             )
         }
     }
