@@ -1485,7 +1485,7 @@ fun NotesScreen(
                                             if (isSelectionMode) {
                                                 viewModel.toggleNoteSelection(note.id)
                                             } else if (currentFolder != NoteFolder.TRASH) {
-                                                viewModel.openExistingNote(note)
+                                                viewModel.openNoteById(note.id)
                                             }
                                         },
                                         onLongClick = null,
@@ -1543,7 +1543,7 @@ fun NotesScreen(
                                         if (isSelectionMode) {
                                             viewModel.toggleNoteSelection(note.id)
                                         } else if (currentFolder != NoteFolder.TRASH) {
-                                            viewModel.openExistingNote(note)
+                                            viewModel.openNoteById(note.id)
                                         }
                                     },
                                     onLongClick = null,

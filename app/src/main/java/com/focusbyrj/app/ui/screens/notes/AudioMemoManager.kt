@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -71,6 +72,9 @@ class AudioMemoManager(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var playbackJob: Job? = null
 
+    private var prepareJob: Job? = null
+    private var playbackBytes: ByteArray? = null
+
     fun playOrToggle(audioPath: String) {
         if (_playbackState.value.currentPath == audioPath) {
             if (_playbackState.value.isPlaying) {
@@ -83,64 +87,58 @@ class AudioMemoManager(private val context: Context) {
 
         stopPlayback()
 
-        var player: MediaPlayer? = null
-        try {
-            val file = File(audioPath)
-            if (!file.exists()) return
-
-            val decryptedBytes = com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file)
-            val newPlayer = MediaPlayer().apply {
-                setOnErrorListener { _, _, _ ->
-                    stopPlayback()
+        prepareJob = scope.launch {
+            var bytes: ByteArray? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val file = File(audioPath)
+                    require(file.isFile)
+                    if (com.focusbyrj.app.util.crypto.EncryptedMediaStorage.isEncrypted(file)) {
+                        bytes = requireNotNull(com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file))
+                    }
+                }
+                val player = MediaPlayer()
+                mediaPlayer = player
+                val data = bytes
+                playbackBytes = data
+                bytes = null
+                if (data == null) player.setDataSource(audioPath)
+                else player.setDataSource(object : android.media.MediaDataSource() {
+                    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                        if (position !in 0 until data.size.toLong()) return -1
+                        val count = minOf(size, data.size - position.toInt())
+                        System.arraycopy(data, position.toInt(), buffer, offset, count)
+                        return count
+                    }
+                    override fun getSize(): Long = data.size.toLong()
+                    override fun close() {}
+                })
+                player.setOnErrorListener { failed, _, _ ->
+                    if (mediaPlayer === failed) stopPlayback()
                     true
                 }
-                if (decryptedBytes != null && com.focusbyrj.app.util.crypto.EncryptedMediaStorage.isEncrypted(file)) {
-                    setDataSource(object : android.media.MediaDataSource() {
-                        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                            if (position >= decryptedBytes.size) return -1
-                            val length = minOf(size, (decryptedBytes.size - position).toInt())
-                            System.arraycopy(decryptedBytes, position.toInt(), buffer, offset, length)
-                            return length
-                        }
-                        override fun getSize(): Long = decryptedBytes.size.toLong()
-                        override fun close() {}
-                    })
-                } else {
-                    setDataSource(audioPath)
+                player.setOnCompletionListener { completed ->
+                    if (mediaPlayer === completed) {
+                        _playbackState.value = _playbackState.value.copy(isPlaying = false, currentPositionMs = 0)
+                        playbackJob?.cancel()
+                    }
                 }
-                prepare()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && _playbackState.value.speed != 1.0f) {
-                    try {
-                        val params = playbackParams
-                        params.speed = _playbackState.value.speed
-                        playbackParams = params
-                    } catch (_: Exception) {}
+                player.setOnPreparedListener { ready ->
+                    if (ready === mediaPlayer) {
+                        try {
+                            ready.start()
+                            setPlaybackSpeed(_playbackState.value.speed)
+                            _playbackState.value = _playbackState.value.copy(currentPath = audioPath,
+                                isPlaying = true, currentPositionMs = 0, durationMs = ready.duration)
+                            startPlaybackTracking()
+                        } catch (_: Exception) { stopPlayback() }
+                    }
                 }
-                setOnCompletionListener {
-                    _playbackState.value = _playbackState.value.copy(
-                        isPlaying = false,
-                        currentPositionMs = 0
-                    )
-                    playbackJob?.cancel()
-                }
-                start()
-            }
-            player = newPlayer
-            mediaPlayer = newPlayer
-
-            _playbackState.value = _playbackState.value.copy(
-                currentPath = audioPath,
-                isPlaying = true,
-                currentPositionMs = 0,
-                durationMs = newPlayer.duration
-            )
-
-            startPlaybackTracking()
-        } catch (e: Exception) {
-            try {
-                player?.release()
-            } catch (_: Throwable) {}
-            stopPlayback()
+                player.prepareAsync()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { stopPlayback() }
+            finally { bytes?.fill(0) }
         }
     }
 
@@ -188,15 +186,15 @@ class AudioMemoManager(private val context: Context) {
     }
 
     fun stopPlayback() {
+        prepareJob?.cancel()
+        prepareJob = null
         playbackJob?.cancel()
         playbackJob = null
-        try {
-            mediaPlayer?.apply {
-                if (isPlaying) stop()
-                release()
-            }
-        } catch (_: Exception) {} finally {
-            mediaPlayer = null
+        val player = mediaPlayer
+        mediaPlayer = null
+        try { player?.release() } finally {
+            playbackBytes?.fill(0)
+            playbackBytes = null
         }
         _playbackState.value = PlaybackState()
     }

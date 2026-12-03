@@ -20,7 +20,6 @@ object WidgetDrawableGenerator {
     private val itemBgCache: MutableMap<Boolean, Bitmap> = object : java.util.LinkedHashMap<Boolean, Bitmap>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Boolean, Bitmap>?): Boolean {
             if (size > 4) {
-                eldest?.value?.takeIf { !it.isRecycled }?.recycle()
                 return true
             }
             return false
@@ -31,7 +30,6 @@ object WidgetDrawableGenerator {
     private val checkboxCache: MutableMap<CheckboxKey, Bitmap> = object : java.util.LinkedHashMap<CheckboxKey, Bitmap>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CheckboxKey, Bitmap>?): Boolean {
             if (size > 32) {
-                eldest?.value?.takeIf { !it.isRecycled }?.recycle()
                 return true
             }
             return false

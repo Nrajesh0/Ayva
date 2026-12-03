@@ -24,8 +24,11 @@ import kotlinx.coroutines.sync.withLock
 
 class FocusApplication : Application(), ImageLoaderFactory {
     
-    override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
-        com.focusbyrj.app.util.backup.MaintenancePreferences(super.getSharedPreferences(name, mode))
+    internal val openedPreferenceNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+        openedPreferenceNames.add(name)
+        return com.focusbyrj.app.util.backup.MaintenancePreferences(super.getSharedPreferences(name, mode))
+    }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
@@ -47,7 +50,7 @@ class FocusApplication : Application(), ImageLoaderFactory {
         com.focusbyrj.app.util.diagnostics.AppLogger.init(this)
         com.focusbyrj.app.util.diagnostics.CrashHandler.init(this)
         try {
-            net.sqlcipher.database.SQLiteDatabase.loadLibs(this)
+            System.loadLibrary("sqlcipher")
         } catch (t: Throwable) {
             android.util.Log.e("FocusApplication", "Failed to load SQLCipher libs early", t)
         }
@@ -118,15 +121,21 @@ class FocusApplication : Application(), ImageLoaderFactory {
         }
 
         // Warm up Ayva knowledge base and schedule daily rolling auto-backup (7-day retention, internal storage).
-        val ioScope = CoroutineScope(Dispatchers.IO)
+        val ioScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
         ioScope.launch {
             try { com.focusbyrj.app.util.RewardDelivery.reconcileRoutines(this@FocusApplication, startNewRuns = false) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) { android.util.Log.w("Rewards", "Pending rewards retained for retry", error) }
         }
         ioScope.launch {
-            com.focusbyrj.app.util.LegacyDialogueCleanup.remove(this@FocusApplication)
-            com.focusbyrj.app.util.AyvaTalkEngine.warmUp(this@FocusApplication)
+            try {
+                com.focusbyrj.app.util.LegacyDialogueCleanup.remove(this@FocusApplication)
+                com.focusbyrj.app.util.AyvaTalkEngine.warmUp(this@FocusApplication)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("FocusApplication", "Assistant warm-up deferred", error)
+            }
         }
         runCatching { com.focusbyrj.app.util.backup.ExportCleanupWorker.schedule(this) }
         AutoBackupScheduler.schedule(this, ioScope)

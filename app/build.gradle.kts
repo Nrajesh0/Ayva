@@ -15,8 +15,8 @@ android {
     multiDexEnabled = true
     minSdk = 31 // Android 12 and newer.
     targetSdk = 35
-    versionCode = 151
-    versionName = "2.0.51"
+    versionCode = 152
+    versionName = "2.0.52"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -174,9 +174,6 @@ dependencies {
 
   // QR Generation for PC Sync
   implementation(libs.zxing.core)
-  implementation("androidx.camera:camera-camera2:1.3.4")
-  implementation("androidx.camera:camera-lifecycle:1.3.4")
-  implementation("androidx.camera:camera-view:1.3.4")
 
   // Coil for Note Image Attachments
   implementation("io.coil-kt:coil-compose:2.7.0")

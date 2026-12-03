@@ -43,7 +43,7 @@ import java.util.TimeZone
  * - BATCH-8-001: NotesViewModel.latestNotesCache bounded LRU capacity (prevents unbounded memory leak)
  * - BATCH-8-002: TaskDao & TaskViewModel completed tasks purge preserves recent tasks with NULL completedAt and registers tombstones
  * - BATCH-8-003: HabitViewModel, HabitActionReceiver, & HabitFloatingOverlayManager infinite XP/Gold farming exploit prevention
- * - BATCH-8-004: NotesViewModel undo/redo updates sessionId to prevent Compose editor UI desynchronization
+ * - BATCH-8-004: NotesViewModel undo/redo preserves sessionId to prevent Compose editor UI desynchronization
  * - BATCH-8-005: DatePicker UTC midnight parsing preserves selected calendar day in negative UTC offsets
  * - BATCH-8-006: TaskViewModel updateTask enforces monotonic updatedAt timestamp for cloud sync LWW conflict resolution
  */
@@ -238,9 +238,9 @@ class Batch8SecurityAuditTest {
         assertEquals("Gold must remain capped when exceeding target", goldAfterGoalMet, p4.pendingGold)
     }
 
-    // BATCH-8-004: NotesViewModel undo/redo must generate a new sessionId so Compose re-keys editor state
+    // BATCH-8-004: NotesViewModel undo/redo must preserve the persistence and attachment owner
     @Test
-    fun testNotesViewModelUndoRedoUpdatesSessionId() = runBlocking {
+    fun testNotesViewModelUndoRedoPreservesSessionId() = runBlocking {
         val notesVm = NotesViewModel(app)
 
         notesVm.openNewNote(asChecklist = false)
@@ -260,7 +260,7 @@ class Batch8SecurityAuditTest {
         val undoneState = notesVm.editingState.value
         assertNotNull(undoneState)
         assertEquals("First Content", undoneState?.content)
-        assertNotEquals("Session ID must update on undo to force Compose state re-key", initialSessionId, undoneState?.sessionId)
+        assertEquals("Undo must preserve the save and import owner", initialSessionId, undoneState?.sessionId)
 
         val undoSessionId = undoneState?.sessionId
 
@@ -269,7 +269,7 @@ class Batch8SecurityAuditTest {
         val redoneState = notesVm.editingState.value
         assertNotNull(redoneState)
         assertEquals("Second Content", redoneState?.content)
-        assertNotEquals("Session ID must update on redo to force Compose state re-key", undoSessionId, redoneState?.sessionId)
+        assertEquals("Redo must preserve the save and import owner", undoSessionId, redoneState?.sessionId)
     }
 
     // BATCH-8-005: DatePicker UTC midnight interpretation in negative timezones
@@ -430,7 +430,8 @@ class Batch8SecurityAuditTest {
         NotesViewModel.latestNotesCache[812L] = archivedNote
 
         assertEquals(trashedNote, NotesViewModel.latestNotesCache[811L])
-        assertEquals(archivedNote, NotesViewModel.latestNotesCache[812L])
+        assertNull("Archived payloads must never enter the shared cache", NotesViewModel.latestNotesCache[812L])
+        NotesViewModel.latestNotesCache[812L] = archivedNote.copy(isArchived = false)
 
         notesVm.restoreNote(trashedNote)
         notesVm.unarchiveNote(archivedNote)

@@ -14,6 +14,9 @@ internal object LatestNotesCache {
     val entries: MutableMap<Long, NoteEntity> =
         java.util.Collections.synchronizedMap(
             object : java.util.LinkedHashMap<Long, NoteEntity>(MAX_SIZE, 0.75f, true) {
+                override fun put(key: Long, value: NoteEntity): NoteEntity? =
+                    if (value.isArchived) remove(key) else super.put(key, value)
+
                 override fun removeEldestEntry(
                     eldest: MutableMap.MutableEntry<Long, NoteEntity>?
                 ): Boolean = size > MAX_SIZE

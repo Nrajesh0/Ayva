@@ -33,17 +33,17 @@ internal object RestoreJournal {
     private fun marker(context: Context) = AtomicFile(File(context.filesDir, MARKER))
 
     suspend fun <T> consistent(context: Context, block: suspend () -> T): T = MaintenanceGate.exclusively {
-        recoverLocked(context.applicationContext as FocusApplication)
+        recoverLocked(context.applicationContext)
         block()
     }
 
-    suspend fun <T> mutate(context: Context, invalidateDrills: Boolean = false, portableRestore: Boolean = false, block: suspend () -> Result<T>): Result<T> =
+    suspend fun <T> mutate(context: Context, invalidateDrills: Boolean = false, portableRestore: Boolean = false, vaultChange: Boolean = false, block: suspend () -> Result<T>): Result<T> =
         withContext(kotlinx.coroutines.Dispatchers.IO) {
             val activity = if (portableRestore) BackupActivityLog.begin(context, BackupActivityLog.Operation.PORTABLE_RESTORE) else null
             var outcome = BackupActivityLog.Outcome.INTERRUPTED
             try {
                 mutateLocked(context, invalidateDrills = invalidateDrills, portableRestore = portableRestore,
-                    activityId = activity, block = block).also { result ->
+                    activityId = activity, vaultChange = vaultChange, block = block).also { result ->
                     outcome = if (result.isSuccess) BackupActivityLog.Outcome.COMPLETED else BackupActivityLog.Outcome.FAILED
                 }
             } catch (error: Exception) {
@@ -64,14 +64,14 @@ internal object RestoreJournal {
 
     private suspend fun <T> mutateLocked(context: Context, drillOnly: Boolean = false, drillSessionId: String? = null,
                                        invalidateDrills: Boolean = false, portableRestore: Boolean = false,
-                                       activityId: java.util.UUID? = null, block: suspend () -> Result<T>): Result<T> = MaintenanceGate.exclusively {
-        val app = context.applicationContext as FocusApplication
+                                       activityId: java.util.UUID? = null, vaultChange: Boolean = false, block: suspend () -> Result<T>): Result<T> = MaintenanceGate.exclusively {
+        val app = context.applicationContext
         recoverLocked(app)
         if (drillOnly) requireNotNull(drillSessionId).also { java.util.UUID.fromString(it) }
         if (portableRestore) RestoreNotice.outcome(app, "applying")
         BackupProgress.report("Saving recovery point")
         val before = try {
-            capture(app, drillOnly, drillSessionId).put("portableRestore", portableRestore)
+            capture(app, drillOnly, drillSessionId, vaultChange).put("portableRestore", portableRestore).put("vaultChange", vaultChange)
                 .apply { if (activityId != null) put("activityId", activityId.toString()) }
         } catch (error: Exception) {
             if (portableRestore && error !is kotlinx.coroutines.CancellationException)
@@ -90,7 +90,7 @@ internal object RestoreJournal {
                 BackupProgress.report("Recovering previous data")
                 withContext(NonCancellable) { recoverLocked(app) }
             } else {
-                if (!drillOnly) {
+                if (!drillOnly && !vaultChange) {
                     com.focusbyrj.app.data.note.NotesStorageVersion.replaced()
                     com.focusbyrj.app.data.drill.DrillSessionRepository.invalidateCache()
                 }
@@ -109,8 +109,9 @@ internal object RestoreJournal {
                 if (invalidateDrills) com.focusbyrj.app.data.drill.DrillSessionRepository.invalidateAfterRestore()
                 checkpoint("committed")
                 cleanOwnedMedia(app, completedJournal, true)
+                if (portableRestore) com.focusbyrj.app.util.LicenseManager.init(app)
                 if (portableRestore) RestoreNotice.outcome(app, "completed", completedJournal.optString("restoreSummary"))
-                cleanup(app)
+                cleanup(app, completedJournal)
             }
             result
         } catch (error: Exception) {
@@ -132,21 +133,22 @@ internal object RestoreJournal {
     suspend fun recover(context: Context) {
         val file = journal(context)
         if (!file.exists() && !File(file.path + ".bak").exists()) return
-        MaintenanceGate.exclusively { recoverLocked(context.applicationContext as FocusApplication, announce = true) }
+        MaintenanceGate.exclusively { recoverLocked(context.applicationContext, announce = true) }
     }
 
-    private fun cleanup(context: Context) {
+    private fun cleanup(context: Context, root: JSONObject) {
         val file = journal(context)
         AtomicFile(file).delete()
         check(listOf(file, File(file.path + ".bak"), File(file.path + ".new")).none { it.exists() }) {
             "Recovery journal cleanup is pending; commit marker retained"
         }
         // Delete journal before marker: a kill here must never turn a committed restore into rollback.
+        if (root.optBoolean("vaultChange")) File(context.filesDir, "vault_change_" + UUID.fromString(root.getString("id"))).deleteRecursively()
         marker(context).delete()
         MaintenanceGate.recovered()
     }
 
-    private suspend fun recoverLocked(app: FocusApplication, announce: Boolean = false) {
+    private suspend fun recoverLocked(app: Context, announce: Boolean = false) {
         val file = journal(app)
         if (!file.exists() && !File(file.path + ".bak").exists()) { marker(app).delete(); MaintenanceGate.recovered(); return }
         MaintenanceGate.requireRecovery()
@@ -163,14 +165,15 @@ internal object RestoreJournal {
                 RestoreNotice.outcome(app, "completed", JSONObject(EncryptedSnapshotFile.read(journal(app))).optString("restoreSummary"))
                 if (announce) RestoreNotice.publish(app, "Restore completed", "Your restore finished before the app closed. Do not import copies again unless you want more copies." + root.optString("restoreSummary"))
             }
-            cleanup(app); return
+            cleanup(app, root); return
         }
         val drillOnly = root.optBoolean("drillOnly", false)
         val drillSessionId = if (drillOnly) root.optString("drillSessionId", "").takeIf { it.isNotBlank() } else null
         drillSessionId?.let { java.util.UUID.fromString(it) }
-        val dbs = databases(app, drillOnly)
-        val interruptedTasks = if (drillOnly) emptyList() else app.database.taskDao().getAllTasksList()
-        val interruptedHabits = if (drillOnly) emptyList() else app.database.habitDao().getAllHabitsSync()
+        val vaultChange = root.optBoolean("vaultChange")
+        val dbs = if (vaultChange) listOf(NoteDatabase.getInstance(app)) else databases(app as FocusApplication, drillOnly)
+        val interruptedTasks = if (drillOnly || vaultChange) emptyList() else (app as FocusApplication).database.taskDao().getAllTasksList()
+        val interruptedHabits = if (drillOnly || vaultChange) emptyList() else (app as FocusApplication).database.habitDao().getAllHabitsSync()
         val stored = root.getJSONArray("databases")
         require(stored.length() == dbs.size)
         // The journal is authenticated local data, never an imported SQL program.
@@ -230,12 +233,20 @@ internal object RestoreJournal {
             }
             check(editor.commit()) { "Preference recovery failed" }
         }
+        if (vaultChange) {
+            restorePinSnapshots(app, root)
+            ArchiveVaultSecurity.lockVault()
+            LatestNotesCache.clear()
+            cleanup(app, root)
+            return
+        }
         if (!drillOnly) {
+        val focusApp = app as FocusApplication
         val files = root.getJSONObject("assistant")
         val bytes = files.keys().asSequence().associateWith { name ->
             if (files.isNull(name)) null else Base64.decode(files.getString(name), Base64.NO_WRAP)
         }
-        AssistantPlanningArchive.recover(app, AssistantPlanningArchive.Recovery(bytes))
+        AssistantPlanningArchive.recover(focusApp, AssistantPlanningArchive.Recovery(bytes))
         ArchiveVaultSecurity.lockVault()
         LatestNotesCache.clear()
         com.focusbyrj.app.data.drill.DrillSessionRepository.invalidateCache()
@@ -243,10 +254,10 @@ internal object RestoreJournal {
         runCatching {
             interruptedTasks.forEach { com.focusbyrj.app.util.TaskReminderHelper.cancelReminder(app, it) }
             interruptedHabits.forEach { com.focusbyrj.app.util.HabitAlarmScheduler.cancelHabitReminder(app, it.id) }
-            app.database.taskDao().getAllTasksList().filter { !it.isCompleted && !it.isTrashed }.forEach {
+            focusApp.database.taskDao().getAllTasksList().filter { !it.isCompleted && !it.isTrashed }.forEach {
                 com.focusbyrj.app.util.TaskReminderHelper.scheduleReminder(app, it)
             }
-            app.database.habitDao().getAllHabitsSync().forEach { com.focusbyrj.app.util.HabitAlarmScheduler.scheduleHabitReminder(app, it) }
+            focusApp.database.habitDao().getAllHabitsSync().forEach { com.focusbyrj.app.util.HabitAlarmScheduler.scheduleHabitReminder(app, it) }
             com.focusbyrj.app.util.WorkSessionReminders.reconcileAll(app)
         }.onFailure { runCatching { com.focusbyrj.app.util.WorkSessionReminders.retry(app) } }
         }
@@ -268,7 +279,7 @@ internal object RestoreJournal {
         }
         BackupActivityLog.finish(app, activityId, BackupActivityLog.Outcome.RECOVERED)
         checkpoint("recovered")
-        cleanup(app)
+        cleanup(app, root)
     }
 
     /** Called before creating any operation-owned destination or temporary file. */
@@ -285,6 +296,39 @@ internal object RestoreJournal {
         val root = JSONObject(EncryptedSnapshotFile.read(journal(context)))
         root.put("restoreSummary", "\n${metadata.noteCount} notes · ${metadata.taskCount} tasks. " + metadata.warnings.joinToString(" "))
         EncryptedSnapshotFile.write(journal(context), root.toString())
+    }
+
+    /** Keep the original encrypted bytes until the PIN change has a durable commit marker. */
+    fun preservePinSnapshot(context: Context, file: File) {
+        val root = JSONObject(EncryptedSnapshotFile.read(journal(context)))
+        check(root.getBoolean("vaultChange"))
+        val directory = File(context.filesDir, "vault_change_" + UUID.fromString(root.getString("id")))
+        val copy = File(directory, file.relativeTo(context.filesDir).path)
+        check(copy.parentFile!!.mkdirs() || copy.parentFile!!.isDirectory)
+        copy.outputStream().use { out ->
+            file.inputStream().use { it.copyTo(out) }
+            out.fd.sync()
+        }
+        val paths = root.optJSONArray("pinSnapshots") ?: JSONArray().also { root.put("pinSnapshots", it) }
+        paths.put(file.relativeTo(context.filesDir).path)
+        EncryptedSnapshotFile.write(journal(context), root.toString())
+    }
+
+    private fun restorePinSnapshots(context: Context, root: JSONObject) {
+        val directory = File(context.filesDir, "vault_change_" + UUID.fromString(root.getString("id")))
+        val paths = root.optJSONArray("pinSnapshots") ?: JSONArray()
+        for (i in 0 until paths.length()) {
+            val path = paths.getString(i)
+            val target = File(context.filesDir, path).canonicalFile
+            require(target.parentFile in listOf(File(context.filesDir, "auto_backups"), File(context.filesDir, "auto_backups/pre_op")).map { it.canonicalFile })
+            val atomic = AtomicFile(target)
+            val out = atomic.startWrite()
+            try {
+                File(directory, path).inputStream().use { it.copyTo(out) }
+                out.fd.sync()
+                atomic.finishWrite(out)
+            } catch (error: Throwable) { atomic.failWrite(out); throw error }
+        }
     }
 
     private fun cleanOwnedMedia(context: Context, root: JSONObject, committed: Boolean) {
@@ -306,9 +350,9 @@ internal object RestoreJournal {
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table') ORDER BY name"
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
 
-    private suspend fun capture(app: FocusApplication, drillOnly: Boolean, drillSessionId: String?): JSONObject {
+    private suspend fun capture(app: Context, drillOnly: Boolean, drillSessionId: String?, vaultChange: Boolean): JSONObject {
         val data = JSONArray()
-        for (room in databases(app, drillOnly)) {
+        for (room in if (vaultChange) listOf(NoteDatabase.getInstance(app)) else databases(app as FocusApplication, drillOnly)) {
             room.withTransaction {
                 val tables = JSONArray()
                 tableNames(room).forEach { name ->
@@ -336,9 +380,9 @@ internal object RestoreJournal {
                 data.put(JSONObject().put("schema", room.openHelper.writableDatabase.version).put("tables", tables))
             }
         }
-        val names = if (drillOnly) listOf("focus_economy_prefs", "aptitude_economy_prefs", "daily_learning_quests_prefs") else (File(app.applicationInfo.dataDir, "shared_prefs").listFiles().orEmpty()
+        val names = if (vaultChange) listOf(ArchiveVaultSecurity.PREFS_NAME) else if (drillOnly) listOf("focus_economy_prefs", "aptitude_economy_prefs", "daily_learning_quests_prefs") else (File(app.applicationInfo.dataDir, "shared_prefs").listFiles().orEmpty()
             .filter { it.name.endsWith(".xml") }.map { it.name.removeSuffix(".xml") } +
-            BackupRestoreManager.recoveryPreferenceNames()).distinct()
+            BackupRestoreManager.recoveryPreferenceNames() + (app as FocusApplication).openedPreferenceNames).distinct()
         val prefs = JSONObject()
         names.forEach { name ->
             val values = JSONObject()
@@ -357,7 +401,7 @@ internal object RestoreJournal {
             prefs.put(name, values)
         }
         val assistant = JSONObject()
-        if (!drillOnly) AssistantPlanningArchive.captureRecovery(app).bytes.forEach { (name, bytes) -> assistant.put(name, bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: JSONObject.NULL) }
+        if (!drillOnly && !vaultChange) AssistantPlanningArchive.captureRecovery(app as FocusApplication).bytes.forEach { (name, bytes) -> assistant.put(name, bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: JSONObject.NULL) }
         return JSONObject().put("version", 1).put("id", UUID.randomUUID().toString())
             .put("drillOnly", drillOnly).put("databases", data).put("preferences", prefs).put("assistant", assistant)
             .apply { if (drillSessionId != null) put("drillSessionId", drillSessionId) }

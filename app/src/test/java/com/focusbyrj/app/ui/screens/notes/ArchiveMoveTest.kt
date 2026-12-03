@@ -1,5 +1,8 @@
 package com.focusbyrj.app.ui.screens.notes
 
+import androidx.room.withTransaction
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.focusbyrj.app.FocusApplication
@@ -277,7 +280,14 @@ class ArchiveMoveTest {
         ArchiveVaultSecurity.lockVault()
         model.openExistingNote(plain)
         assertNull(model.editingState.value)
-        model.openExistingNote(plain.copy(isArchived = false)) // A stale active card must not bypass a newer private cache entry.
+        // A stale Active card supplies only the ID. Persisted vault state decides what to open.
+        model.openNoteById(plain.id)
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (model.currentFolder.value != NoteFolder.ARCHIVE && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals(NoteFolder.ARCHIVE, model.currentFolder.value)
         assertNull(model.editingState.value)
     }
 
@@ -290,6 +300,58 @@ class ArchiveMoveTest {
 
     private fun persistenceMutex(): kotlinx.coroutines.sync.Mutex = model.javaClass.getDeclaredField("persistMutex").run {
         isAccessible = true; get(model) as kotlinx.coroutines.sync.Mutex
+    }
+
+    @Test fun undoDuringFirstInsertKeepsTheSameDurableNote() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val databaseWriter = async(Dispatchers.IO) {
+            NoteDatabase.getInstance(app).withTransaction {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        entered.await()
+        try {
+            model.openNewNote()
+            model.updateEditorContent("Original draft")
+            model.pushUndoSnapshot()
+            model.updateEditorContent("Revised draft")
+            val mutex = persistenceMutex()
+            val deadline = System.nanoTime() + 10_000_000_000
+            while (!mutex.isLocked && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue("First save must already be in progress", mutex.isLocked)
+            model.undo()
+            assertEquals("Original draft", model.editingState.value?.content)
+        } finally { release.complete(Unit) }
+        databaseWriter.await()
+        model.closeEditor()
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (model.editingState.value != null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertNull(model.editingState.value)
+        assertEquals("Original draft", dao.getAllNotesList().single().content)
+    }
+
+    @Test fun interruptedPinRemovalRecoversTheProtectedSnapshotAndNote() = runBlocking {
+        val id = dao.insertNote(NoteEntity(title = "Protected", isArchived = true))
+        assertTrue(ArchiveVaultSecurity.setPasscode(app, "123456"))
+        val path = requireNotNull(com.focusbyrj.app.util.backup.DataSafetyManager.writePreOpSnapshot(app, dao, "pin_change_test"))
+        val file = java.io.File(path)
+        val original = file.readBytes()
+        val journal = com.focusbyrj.app.util.backup.RestoreJournal
+        journal.checkpointHook = { if (it == "before_commit") error("Interrupted PIN removal") }
+        try {
+            assertFalse(ArchiveVaultSecurity.disablePasscode(app))
+        } finally { journal.checkpointHook = null }
+        assertArrayEquals(original, file.readBytes())
+        assertTrue(ArchiveVaultSecurity.isVaultLocked(app))
+        assertTrue(VaultPayloadEncryptor.isVaultEncrypted(dao.getNoteByIdSync(id)!!))
+        assertTrue(ArchiveVaultSecurity.verifyPasscodeAsync(app, "123456") is ArchiveVaultSecurity.VerifyResult.Success)
+        assertTrue(ArchiveVaultSecurity.disablePasscode(app))
+        assertEquals("Protected", dao.getNoteByIdSync(id)?.title)
     }
 
     @Test fun screenDestructionDuringNewNoteMoveFinishesOneDurableSave() = runBlocking {

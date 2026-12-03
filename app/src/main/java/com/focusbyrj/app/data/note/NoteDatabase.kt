@@ -13,7 +13,6 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import net.sqlcipher.database.SQLiteDatabase
 import com.focusbyrj.app.data.PreservingSqlCipherFactory
 
 @Database(entities = [NoteEntity::class], version = 8, exportSchema = true)
@@ -337,7 +336,7 @@ abstract class NoteDatabase : RoomDatabase() {
 
                 val appContext = context.applicationContext
                 try {
-                    SQLiteDatabase.loadLibs(appContext)
+                    System.loadLibrary("sqlcipher")
                 } catch (t: Throwable) {
                     android.util.Log.e("NoteDatabase", "Failed to load SQLCipher native libs", t)
                 }

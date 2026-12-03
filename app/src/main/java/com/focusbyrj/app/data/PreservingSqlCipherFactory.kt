@@ -3,29 +3,29 @@ package com.focusbyrj.app.data
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import java.io.File
-import net.sqlcipher.DatabaseErrorHandler
-import net.sqlcipher.database.SQLiteDatabase
-import net.sqlcipher.database.SQLiteOpenHelper
+import net.zetetic.database.DatabaseErrorHandler
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteOpenHelper
 
 /**
- * SQLCipher 4.5.4's SupportFactory installs a destructive native error handler;
+ * SQLCipher provides a destructive default error handler;
  * it does not forward corruption to the AndroidX callback. Supply the handler
  * at the native boundary so failed reads cannot delete the recovery material.
  */
 internal class PreservingSqlCipherFactory(private val passphrase: ByteArray) : SupportSQLiteOpenHelper.Factory {
     override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
-        SQLiteDatabase.loadLibs(configuration.context.applicationContext)
+        System.loadLibrary("sqlcipher")
         val callback = configuration.callback
         val name = configuration.name
         val path = if (name != null && configuration.useNoBackupDirectory)
             File(configuration.context.noBackupFilesDir, name).absolutePath else name
         val helper = object : SQLiteOpenHelper(
-            configuration.context.applicationContext, path, null, callback.version, null,
-            DatabaseErrorHandler {
+            configuration.context.applicationContext, path, passphrase, null, callback.version, 0,
+            DatabaseErrorHandler { _, _ ->
                 // Do not delegate to SQLCipher's deleting default handler or retry
                 // by creating a fresh database. Keep every existing byte for recovery.
                 throw SecurityException("Database integrity check failed. Existing files have been retained for recovery.")
-            }
+            }, null, false
         ) {
             override fun onConfigure(db: SQLiteDatabase) = callback.onConfigure(db)
             override fun onCreate(db: SQLiteDatabase) = callback.onCreate(db)
@@ -35,7 +35,7 @@ internal class PreservingSqlCipherFactory(private val passphrase: ByteArray) : S
         }
         return object : SupportSQLiteOpenHelper {
             override val databaseName: String? get() = name
-            override val writableDatabase: SupportSQLiteDatabase get() = helper.getWritableDatabase(passphrase)
+            override val writableDatabase: SupportSQLiteDatabase get() = helper.writableDatabase
             // Match SupportFactory: Room needs a writable connection for its setup.
             override val readableDatabase: SupportSQLiteDatabase get() = writableDatabase
             override fun setWriteAheadLoggingEnabled(enabled: Boolean) = helper.setWriteAheadLoggingEnabled(enabled)

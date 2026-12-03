@@ -185,6 +185,7 @@ object FocusEconomyManager {
 
     @Synchronized
     fun purchaseAvatar(avatarId: String, cost: Int): Boolean {
+        if (cost < 0) return false
         prefs?.let { p ->
             val currentProfile = _profileFlow.value
             if (currentProfile.gold >= cost && !currentProfile.purchasedAvatars.contains(avatarId)) {
@@ -287,6 +288,7 @@ object FocusEconomyManager {
     
     @Synchronized
     fun spendGold(amount: Int): Boolean {
+        if (amount <= 0) return false
         val p = prefs ?: return false
         val currentGold = p.getInt("gold", 0)
         if (currentGold >= amount) {
@@ -516,7 +518,7 @@ object FocusEconomyManager {
         if (goldAmount <= 0) return
         prefs?.let { p ->
             val currentGold = p.getInt("gold", 0)
-            val newGold = currentGold + goldAmount
+            val newGold = (currentGold.toLong() + goldAmount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             val maxGold = max(newGold, _profileFlow.value.maxGold)
             p.edit()
                 .putInt("gold", newGold)
@@ -584,10 +586,10 @@ object FocusEconomyManager {
     fun unlockProMax() {
         prefs?.let { p ->
             p.edit()
-                .putInt("xp", 260000)
-                .putInt("gold", 999999)
-                .putInt("current_streak", 30)
-                .putInt("longest_streak", 30)
+                .putInt("xp", maxOf(p.getInt("xp", 0), 260000))
+                .putInt("gold", maxOf(p.getInt("gold", 0), 999999))
+                .putInt("current_streak", maxOf(p.getInt("current_streak", 0), 30))
+                .putInt("longest_streak", maxOf(p.getInt("longest_streak", 0), 30))
                 .apply()
             loadProfile()
         }

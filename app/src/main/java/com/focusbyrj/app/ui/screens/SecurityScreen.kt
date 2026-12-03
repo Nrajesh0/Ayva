@@ -172,7 +172,6 @@ fun SecurityScreen(navController: NavController) {
                 var current: Context? = context
                 while (current is android.content.ContextWrapper && current !is android.app.Activity) current = current.baseContext
                 if (current is com.focusbyrj.app.MainActivity) current.updateSecureWindowFlags()
-                else (current as? android.app.Activity)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             })
         }
         Text("Screenshot protection covers this app's screens and previews. Your launcher controls home-screen widgets.", Modifier.padding(horizontal = 6.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

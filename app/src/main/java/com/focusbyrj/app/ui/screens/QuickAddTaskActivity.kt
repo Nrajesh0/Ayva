@@ -1,5 +1,7 @@
 package com.focusbyrj.app.ui.screens
 
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -88,6 +90,7 @@ import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
 
 class QuickAddTaskActivity : ComponentActivity() {
+    private var saving = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,14 +101,26 @@ class QuickAddTaskActivity : ComponentActivity() {
                     onDismiss = { finish() },
                     onSave = { task, stored ->
                         val app = applicationContext as? FocusApplication ?: return@QuickAddTaskOverlay
-                        val scope = CoroutineScope(Dispatchers.IO)
-                        scope.launch {
-                            val id = app.database.taskDao().insertTask(task)
-                            stored()
-                            TaskReminderHelper.scheduleReminder(applicationContext, task.copy(id = id))
-                            TodoWidgetProvider.updateAllWidgets(applicationContext)
+                        if (saving) return@QuickAddTaskOverlay
+                        saving = true
+                        lifecycleScope.launch {
+                            var inserted = false
+                            try {
+                                val id = app.database.taskDao().insertTask(task)
+                                inserted = true
+                                stored()
+                                withContext(Dispatchers.IO) {
+                                    try {
+                                        TaskReminderHelper.scheduleReminder(applicationContext, task.copy(id = id))
+                                    } finally { TodoWidgetProvider.updateAllWidgets(applicationContext) }
+                                }
+                                finish()
+                            } catch (error: Exception) {
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                android.widget.Toast.makeText(this@QuickAddTaskActivity, error.message, android.widget.Toast.LENGTH_LONG).show()
+                                if (inserted) finish()
+                            } finally { saving = false }
                         }
-                        finish()
                     }
                 )
             }
@@ -132,6 +147,7 @@ private fun QuickAddTaskOverlayContent(
     var title by remember { mutableStateOf(TextFieldValue(restored.optString("title"), androidx.compose.ui.text.TextRange(restored.optInt("cursor").coerceIn(0, restored.optString("title").length)))) }
     var details by remember { mutableStateOf(restored.optString("details", "")) }
     var type by remember { mutableStateOf(runCatching { TaskType.valueOf(restored.getString("type")) }.getOrDefault(TaskType.TASK)) }
+    var manualDueDate by remember { mutableStateOf(restored.optBoolean("manualDueDate")) }
     var dueDate by remember { mutableStateOf<Long?>(restored.optLong("dueDate").takeUnless { restored.isNull("dueDate") || !restored.has("dueDate") }) }
     var recurrence by remember { mutableStateOf(runCatching { RecurrencePattern.valueOf(restored.getString("recurrence")) }.getOrDefault(RecurrencePattern.NONE)) }
     var userManuallySetRecurrence by remember { mutableStateOf(restored.optBoolean("userManuallySetRecurrence", false)) }
@@ -141,13 +157,13 @@ private fun QuickAddTaskOverlayContent(
     var showTimePicker by remember { mutableStateOf(false) }
     var showRecurrenceMenu by remember { mutableStateOf(false) }
 
-    com.focusbyrj.app.ui.components.PersistEditorDraft(draftStore, org.json.JSONObject().put("title", title.text).put("cursor", title.selection.end).put("details", details).put("type", type.name).put("dueDate", dueDate ?: org.json.JSONObject.NULL).put("recurrence", recurrence.name).put("userManuallySetRecurrence", userManuallySetRecurrence).put("isPersistent", isPersistent))
+    com.focusbyrj.app.ui.components.PersistEditorDraft(draftStore, org.json.JSONObject().put("title", title.text).put("cursor", title.selection.end).put("details", details).put("type", type.name).put("manualDueDate", manualDueDate).put("dueDate", dueDate ?: org.json.JSONObject.NULL).put("recurrence", recurrence.name).put("userManuallySetRecurrence", userManuallySetRecurrence).put("isPersistent", isPersistent))
 
     val parsedResult = remember(title.text) {
         SmartDateParser.parse(title.text)
     }
 
-    val effectiveDueDate = parsedResult.timestamp ?: dueDate
+    val effectiveDueDate = if (manualDueDate) dueDate else parsedResult.timestamp ?: dueDate
     val effectiveRecurrence = if (!userManuallySetRecurrence && parsedResult.recurrence != RecurrencePattern.NONE) {
         parsedResult.recurrence
     } else {
@@ -361,7 +377,7 @@ private fun QuickAddTaskOverlayContent(
                             )
                         }
                         if (effectiveDueDate != null) {
-                            IconButton(onClick = { dueDate = null }) {
+                            IconButton(onClick = { manualDueDate = true; dueDate = null }) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Clear Due Date",
@@ -524,6 +540,7 @@ private fun QuickAddTaskOverlayContent(
                             calendar.set(Calendar.YEAR, selectedCal.get(Calendar.YEAR))
                             calendar.set(Calendar.MONTH, selectedCal.get(Calendar.MONTH))
                             calendar.set(Calendar.DAY_OF_MONTH, selectedCal.get(Calendar.DAY_OF_MONTH))
+                            manualDueDate = true
                             dueDate = calendar.timeInMillis
                         }
                         showDatePicker = false
@@ -581,7 +598,8 @@ private fun QuickAddTaskOverlayContent(
                                 calendar.set(Calendar.MINUTE, timePickerState.minute)
                                 calendar.set(Calendar.SECOND, 0)
                                 calendar.set(Calendar.MILLISECOND, 0)
-                                dueDate = calendar.timeInMillis
+                                manualDueDate = true
+                            dueDate = calendar.timeInMillis
                                 showTimePicker = false
                             }
                         ) {

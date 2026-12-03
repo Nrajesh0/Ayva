@@ -5,7 +5,6 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.focusbyrj.app.data.note.DatabaseKeyProvider
 import com.focusbyrj.app.util.backup.MaintenanceOpenHelperFactory
 import com.focusbyrj.app.util.crypto.TestRuntimeKeys
-import net.sqlcipher.database.SQLiteDatabase
 
 internal object SecureDatabaseNames {
     const val NOTES = "keep_notes_vault.db"
@@ -16,7 +15,7 @@ internal object SecureDatabaseNames {
 internal object SecureRoomFactory {
     fun create(context: Context): SupportSQLiteOpenHelper.Factory {
         if (TestRuntimeKeys.available) return MaintenanceOpenHelperFactory()
-        SQLiteDatabase.loadLibs(context.applicationContext)
+        System.loadLibrary("sqlcipher")
         return MaintenanceOpenHelperFactory(PreservingSqlCipherFactory(DatabaseKeyProvider.getOrCreatePassphrase(context)))
     }
 }

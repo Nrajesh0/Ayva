@@ -94,23 +94,24 @@ object DataSafetyManager {
         val activity = BackupActivityLog.begin(context, BackupActivityLog.Operation.SNAPSHOT_CREATE)
         var outcome = BackupActivityLog.Outcome.FAILED
         try {
-            val dir = ensureDir(context, AUTO_BACKUP_DIR)
-            val pinEpoch = snapshotPinEpoch.get()
-            val notes = noteDao.getAllNotesList()
-            val payload = buildMultiTableSnapshot(notes, focusDb, context)
+            MaintenanceGate.shared {
+                val dir = ensureDir(context, AUTO_BACKUP_DIR)
+                val pinEpoch = snapshotPinEpoch.get()
+                val (noteCount, payload) = captureSnapshot(context, noteDao, focusDb)
 
-            val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
-            val file = File(dir, "${DAILY_PREFIX}${dateStamp}.json")
-            synchronized(snapshotFiles) {
-                check(file.canonicalFile !in protectedInputs) { "This daily snapshot is being restored." }
-                check(pinEpoch % 2L == 0L && pinEpoch == snapshotPinEpoch.get()) { "Vault settings changed during snapshot creation. Retry." }
-                writeAtomically(file, payload)
-                rotateSnapshots(dir, DAILY_PREFIX, MAX_DAILY_BACKUPS, file)
+                val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+                val file = File(dir, "${DAILY_PREFIX}${dateStamp}.json")
+                synchronized(snapshotFiles) {
+                    check(file.canonicalFile !in protectedInputs) { "This daily snapshot is being restored." }
+                    check(pinEpoch % 2L == 0L && pinEpoch == snapshotPinEpoch.get()) { "Vault settings changed during snapshot creation. Retry." }
+                    writeAtomically(file, payload)
+                    rotateSnapshots(dir, DAILY_PREFIX, MAX_DAILY_BACKUPS, file)
+                }
+
+                Log.i(TAG, "Daily auto-backup written: $noteCount notes → ${file.name}")
+                outcome = BackupActivityLog.Outcome.COMPLETED
+                true
             }
-
-            Log.i(TAG, "Daily auto-backup written: ${notes.size} notes → ${file.name}")
-            outcome = BackupActivityLog.Outcome.COMPLETED
-            true
         } catch (error: CancellationException) {
             outcome = BackupActivityLog.Outcome.INTERRUPTED
             throw error
@@ -144,23 +145,24 @@ object DataSafetyManager {
         val activity = BackupActivityLog.begin(context, BackupActivityLog.Operation.SNAPSHOT_CREATE)
         var outcome = BackupActivityLog.Outcome.FAILED
         try {
-            val dir = ensureDir(context, PRE_OP_DIR)
-            val pinEpoch = snapshotPinEpoch.get()
-            val notes = noteDao.getAllNotesList()
-            val payload = buildMultiTableSnapshot(notes, focusDb, context)
+            MaintenanceGate.shared {
+                val dir = ensureDir(context, PRE_OP_DIR)
+                val pinEpoch = snapshotPinEpoch.get()
+                val (noteCount, payload) = captureSnapshot(context, noteDao, focusDb)
 
-            val ts = System.currentTimeMillis()
-            val safeTag = operationTag.replace(Regex("[^a-zA-Z0-9_]"), "_")
-            val file = File(dir, "${PRE_OP_PREFIX}${safeTag}_${ts}_${UUID.randomUUID()}.json")
-            synchronized(snapshotFiles) {
-                check(pinEpoch % 2L == 0L && pinEpoch == snapshotPinEpoch.get()) { "Vault settings changed during snapshot creation. Retry." }
-                writeAtomically(file, payload)
-                rotateSnapshots(dir, PRE_OP_PREFIX, MAX_PRE_OP_BACKUPS, file)
+                val ts = System.currentTimeMillis()
+                val safeTag = operationTag.replace(Regex("[^a-zA-Z0-9_]"), "_")
+                val file = File(dir, "${PRE_OP_PREFIX}${safeTag}_${ts}_${UUID.randomUUID()}.json")
+                synchronized(snapshotFiles) {
+                    check(pinEpoch % 2L == 0L && pinEpoch == snapshotPinEpoch.get()) { "Vault settings changed during snapshot creation. Retry." }
+                    writeAtomically(file, payload)
+                    rotateSnapshots(dir, PRE_OP_PREFIX, MAX_PRE_OP_BACKUPS, file)
+                }
+
+                Log.i(TAG, "Pre-op snapshot written for '$operationTag': $noteCount notes → ${file.name}")
+                outcome = BackupActivityLog.Outcome.COMPLETED
+                file.absolutePath
             }
-
-            Log.i(TAG, "Pre-op snapshot written for '$operationTag': ${notes.size} notes → ${file.name}")
-            outcome = BackupActivityLog.Outcome.COMPLETED
-            file.absolutePath
         } catch (error: CancellationException) {
             outcome = BackupActivityLog.Outcome.INTERRUPTED
             throw error
@@ -374,7 +376,7 @@ object DataSafetyManager {
             if (!dir.exists()) continue
             val snapshots = checkNotNull(dir.listFiles()).filter { it.isFile }.map {
                 File(dir, it.name.removeSuffix(".bak").removeSuffix(".new"))
-            }.filter { it.extension == "json" }.distinct()
+            }.filter { it.extension == "json" && (it.exists() || File(it.path + ".bak").exists()) }.distinct()
             for (file in snapshots) {
                 check(file.canonicalFile !in protectedInputs) { "A snapshot is being restored." }
                 val root = JSONObject(readAtomically(file))
@@ -405,7 +407,10 @@ object DataSafetyManager {
                     root.put("vaultStatus", "DISABLED")
                     changed = true
                 }
-                if (changed) writeAtomically(file, root.toString())
+                if (changed) {
+                    RestoreJournal.preservePinSnapshot(context, file)
+                    writeAtomically(file, root.toString())
+                }
             }
         }
     }
@@ -812,6 +817,14 @@ object DataSafetyManager {
         val dir = File(context.filesDir, relPath)
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    private suspend fun captureSnapshot(context: Context, notes: NoteDao, focus: FocusDatabase?): Pair<Int, String> {
+        suspend fun read(): Pair<Int, String> {
+            val rows = notes.getAllNotesList()
+            return rows.size to buildMultiTableSnapshot(rows, focus, context)
+        }
+        return if (focus == null) read() else focus.withTransaction { read() }
     }
 
     private suspend fun buildMultiTableSnapshot(

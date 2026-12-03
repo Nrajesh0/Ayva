@@ -30,7 +30,7 @@ object BlockOverlayManager {
     private val handler = Handler(Looper.getMainLooper())
     private var timeLeft = 10
     private var countdownRunnable: Runnable? = null
-    var isShowing = false
+    @Volatile var isShowing = false
         private set
 
     fun showBlockScreen(context: Context, packageName: String, quote: String, mode: String) {
@@ -51,6 +51,9 @@ object BlockOverlayManager {
         launchBlockActivity(context, packageName, quote, mode)
     }
 
+    @Volatile private var fallbackRequested = false
+    val needsDismissal get() = isShowing || fallbackRequested
+
     private fun launchBlockActivity(context: Context, packageName: String, quote: String, mode: String) {
         try {
             val intent = Intent(context, BlockActivity::class.java).apply {
@@ -60,6 +63,7 @@ object BlockOverlayManager {
                 putExtra("mode", mode)
             }
             context.startActivity(intent)
+            fallbackRequested = true
         } catch (e: Exception) {
             // Ignore
         }
@@ -431,7 +435,8 @@ object BlockOverlayManager {
 
         if (!isShowing && overlayView == null) {
             // If it's the Activity fallback, broadcast the close signal
-            if (context != null) {
+            if (context != null && fallbackRequested) {
+                fallbackRequested = false
                 val intent = Intent("com.focusbyrj.app.CLOSE_BLOCK_SCREEN").apply {
                     setPackage(context.packageName)
                 }

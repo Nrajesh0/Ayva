@@ -13,7 +13,8 @@ import java.security.spec.X509EncodedKeySpec
 
 object LicenseManager {
     private const val TAG = "LicenseManager"
-    private const val PREFS_NAME = "focus_license_prefs"
+    internal const val PREFS_NAME = "focus_license_prefs"
+    internal const val SIGNED_LICENSE = "signed_license"
     private const val KEY_IS_PRO = "is_pro_unlocked"
 
     private const val PUBLIC_KEY_BASE64 =
@@ -27,13 +28,24 @@ object LicenseManager {
     fun init(context: Context) {
         val app = context.applicationContext
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _isProFlow.value = prefs?.getBoolean(KEY_IS_PRO, false) ?: false
+        val signed = prefs?.getString(SIGNED_LICENSE, null)
+        _isProFlow.value = if (signed != null) validLicense(signed) else prefs?.getBoolean(KEY_IS_PRO, false) == true
     }
 
     fun verifyAndActivateLicense(licenseKey: String, context: Context? = null): Boolean {
         if (prefs == null && context != null) {
             init(context)
         }
+        if (!validLicense(licenseKey)) return false
+        val editor = prefs?.edit() ?: return false
+        if (!editor.putString(SIGNED_LICENSE, licenseKey.trim()).remove(KEY_IS_PRO).commit()) return false
+        if (!_isProFlow.value) FocusEconomyManager.unlockProMax()
+        _isProFlow.value = true
+        return true
+    }
+
+    internal fun validLicense(licenseKey: String): Boolean {
+        if (licenseKey.length > 4096) return false
         val parts = licenseKey.trim().split(".")
         if (parts.size != 2) return false
 
@@ -49,30 +61,11 @@ object LicenseManager {
                 update(payloadBytes)
             }
 
-            if (verifier.verify(signatureBytes)) {
-                val payload = String(payloadBytes, Charsets.UTF_8)
-                if (payload == "PRO_LIFETIME") {
-                    activatePro(context)
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
+            verifier.verify(signatureBytes) && String(payloadBytes, Charsets.UTF_8) == "PRO_LIFETIME"
         } catch (e: Exception) {
             Log.w(TAG, "Failed to verify license key", e)
             false
         }
-    }
-
-    private fun activatePro(context: Context? = null) {
-        if (prefs == null && context != null) {
-            init(context)
-        }
-        check(prefs?.edit()?.putBoolean(KEY_IS_PRO, true)?.commit() == true) { "License activation was not saved" }
-        _isProFlow.value = true
-        FocusEconomyManager.unlockProMax()
     }
 
     private fun decodeBase64Url(base64Url: String): ByteArray {

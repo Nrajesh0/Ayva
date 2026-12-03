@@ -30,10 +30,11 @@ internal fun Context.findActivity(): Activity? {
 fun FocusByRjTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    overlay: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val currentAppTheme by AppThemeManager.themeFlow.collectAsState()
-    val currentThemeMode by AppThemeManager.themeModeFlow.collectAsState()
+    val currentThemeMode by (if (overlay) AppThemeManager.overlayThemeModeFlow else AppThemeManager.themeModeFlow).collectAsState()
     val systemInDark = isSystemInDarkTheme()
     val effectiveDarkTheme = currentThemeMode.isDarkTheme ?: systemInDark
 
@@ -119,7 +120,7 @@ fun FocusByRjTheme(
     }
 
     val view = LocalView.current
-    if (!view.isInEditMode) {
+    if (!overlay && !view.isInEditMode) {
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
             @Suppress("DEPRECATION")

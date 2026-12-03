@@ -486,7 +486,7 @@ class FocusBlockerService : Service() {
                 return latestPackage
             }
 
-            if (FocusExitTracker.isExitSuppressed(currentForegroundPackage) || currentForegroundPackage == FocusExitTracker.lastExitedPackage) {
+            if (FocusExitTracker.isExitSuppressed(currentForegroundPackage)) {
                 // User just exited to home, clear the cached package so we don't get stuck
                 currentForegroundPackage = null
                 return null
@@ -523,9 +523,7 @@ class FocusBlockerService : Service() {
 
         if (isIgnoredPackage(packageName)) {
             lastTrackedPackage = null
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                BlockOverlayManager.hideOverlay(this)
-            }
+            if (BlockOverlayManager.needsDismissal) BlockOverlayManager.hideOverlay(this)
             return
         }
 
@@ -557,10 +555,8 @@ class FocusBlockerService : Service() {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 BlockOverlayManager.showBlockScreen(this@FocusBlockerService, packageName, blockQuote, blockMode)
             }
-        } else if (BlockOverlayManager.isShowing) {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                BlockOverlayManager.hideOverlay(this)
-            }
+        } else if (BlockOverlayManager.needsDismissal) {
+            BlockOverlayManager.hideOverlay(this)
         }
     }
 

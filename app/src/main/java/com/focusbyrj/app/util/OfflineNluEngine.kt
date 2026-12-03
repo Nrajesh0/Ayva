@@ -562,13 +562,12 @@ object OfflineNluEngine {
         val isGeneralFocusQuery = Regex("(?i)^\\s*(?:start\\s+)?(?:focus(?:\\s+session)?|deep\\s*work|pomodoro)(?:\\s+(?:for|on)\\s+.+)?\\s*$").matches(lower)
         val focusDurationMatch = focusDurationRegex.find(lower)
         if (focusDurationMatch != null || isGeneralFocusQuery) {
-            val durationLabel = focusDurationMatch?.groupValues?.get(1)?.let { "$it mins" } ?: ""
-            val focusButtonLabel = if (durationLabel.isNotEmpty()) "Start $durationLabel Focus" else "Start Focus Session"
+            val minutes = com.focusbyrj.app.util.assistant.OfflineAssistant.durationMinutes(lower)
             val options = listOf(
                 ConflictOption(
-                    label = focusButtonLabel,
+                    label = minutes?.let { "Start $it mins Focus" } ?: "Start Focus Session",
                     emoji = "⏱️",
-                    command = "/talk routines"
+                    command = "/focus ${minutes ?: 25}"
                 ),
                 ConflictOption(
                     label = "Add to Todo List",

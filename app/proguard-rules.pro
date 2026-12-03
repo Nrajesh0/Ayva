@@ -74,9 +74,9 @@
 # 4. Native Cryptography & Storage Libraries
 # ------------------------------------------------------------------------------
 # SQLCipher & SQLite JNI
--keep class net.sqlcipher.** { *; }
--keep interface net.sqlcipher.** { *; }
--dontwarn net.sqlcipher.**
+-keep class net.zetetic.database.** { *; }
+-keep interface net.zetetic.database.** { *; }
+-dontwarn net.zetetic.database.**
 
 # Argon2kt Native JNI bindings
 -keep class com.lambdapioneer.argon2kt.** { *; }

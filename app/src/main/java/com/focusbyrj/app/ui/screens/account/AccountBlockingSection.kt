@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.sp
 import com.focusbyrj.app.FocusApplication
 import com.focusbyrj.app.data.AppRestriction
 import com.focusbyrj.app.util.*
-import kotlinx.coroutines.launch
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.focusbyrj.app.ui.viewmodels.HabitViewModel
+import com.focusbyrj.app.ui.viewmodels.HabitViewModelFactory
 import java.util.*
 
 import com.focusbyrj.app.ui.screens.*
@@ -54,7 +56,7 @@ internal fun EnclaveAppBlockingSection(
     val context = LocalContext.current
     val app = context.applicationContext as FocusApplication
     val habitsProgress by app.habitRepository.activeHabitsWithProgress.collectAsState(initial = emptyList())
-    val coroutineScope = rememberCoroutineScope()
+    val habits: HabitViewModel = viewModel(factory = HabitViewModelFactory(app.habitRepository, app))
 
     val hardApps = restrictions.filter { it.isRestricted && it.mode.equals("HARD", ignoreCase = true) }
     val softApps = restrictions.filter { it.isRestricted && !it.mode.equals("HARD", ignoreCase = true) }
@@ -640,13 +642,7 @@ internal fun EnclaveAppBlockingSection(
 
                                         // Today's Status & Interactive +1 Log Button
                                         Surface(
-                                            onClick = {
-                                                coroutineScope.launch {
-                                                    try {
-                                                        app.habitRepository.incrementHabitProgress(habit.id)
-                                                    } catch (_: Exception) {}
-                                                }
-                                            },
+                                            onClick = { habits.incrementProgress(habit) },
                                             shape = RoundedCornerShape(9.dp),
                                             color = if (isDone) habitColor.copy(alpha = 0.18f) else (if (isDark) Color(0xFF161A22) else Color(0xFFE2E8F0)),
                                             border = BorderStroke(

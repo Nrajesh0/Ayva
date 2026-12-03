@@ -565,8 +565,7 @@ fun TaskItem(
     relatedTasks: List<Task> = emptyList()
 ) {
     val haptic = LocalHapticFeedback.current
-    var isLocalCompleted by remember(task.isCompleted) { mutableStateOf(task.isCompleted) }
-    val isCompleted = isLocalCompleted
+    val isCompleted = task.isCompleted
     var isSubtasksExpanded by remember { mutableStateOf(false) }
 
     val textColor by animateColorAsState(
@@ -692,7 +691,6 @@ fun TaskItem(
                         )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            isLocalCompleted = !isLocalCompleted
                             onToggle(task)
                         },
                     contentAlignment = Alignment.Center

@@ -127,7 +127,7 @@ class BlockActivity : ComponentActivity() {
         val mode = intent.getStringExtra("mode") ?: "HARD"
 
         setContent {
-            FocusByRjTheme {
+            FocusByRjTheme(overlay = true) {
                 BlockScreenContent(
                     packageName = packageName,
                     quote = quote,
@@ -180,7 +180,7 @@ fun BlockScreenContent(
     val isHardMode = mode.equals("HARD", ignoreCase = true)
     val context = LocalContext.current
     
-    val currentThemeMode by com.focusbyrj.app.util.AppThemeManager.themeModeFlow.collectAsState()
+    val currentThemeMode by com.focusbyrj.app.util.AppThemeManager.overlayThemeModeFlow.collectAsState()
     val systemInDark = androidx.compose.foundation.isSystemInDarkTheme()
     val isDarkMode = currentThemeMode.isDarkTheme ?: systemInDark
     val bgColor = if (isDarkMode) Color(0xFF07090E) else Color(0xFFF8FAFC)

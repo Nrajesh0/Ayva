@@ -101,7 +101,7 @@ object AyvaIntentRouter {
             val isActionableQuestion = (lower.startsWith("what to ") || lower.startsWith("how to ") || lower.startsWith("where to ")) &&
                     trimmed.split(" ").size >= 3
             if (isActionableQuestion) {
-                val cleanTitle = trimmed.removeSuffix("?").trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                val cleanTitle = safeTrimmed.removeSuffix("?").trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
                 return RouterDestination.ConflictCard(
                     prompt = "🤔 **Intent Clarification:** Would you like to create a Todo task for **'$cleanTitle'** or ask Ayva?",
                     options = listOf(
@@ -213,7 +213,7 @@ object AyvaIntentRouter {
                     ConflictOption(
                         label = "Start Focus Mode",
                         emoji = "🎯",
-                        command = "/focus 25"
+                        command = "/focus ${com.focusbyrj.app.util.assistant.OfflineAssistant.durationMinutes(lower) ?: 25}"
                     )
                 )
             )

@@ -928,6 +928,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun undo() {
+        undoPushJob?.cancel()
         val current = _editingState.value ?: return
         if (undoStack.isEmpty()) return
         redoStack.push(
@@ -940,7 +941,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         )
         val snap = undoStack.pop()
         _editingState.value = current.copy(
-            sessionId = UUID.randomUUID().toString(),
             title = snap.title,
             content = snap.content,
             isChecklist = snap.isChecklist,
@@ -953,6 +953,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun redo() {
+        undoPushJob?.cancel()
         val current = _editingState.value ?: return
         if (redoStack.isEmpty()) return
         undoStack.push(
@@ -965,7 +966,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         )
         val snap = redoStack.pop()
         _editingState.value = current.copy(
-            sessionId = UUID.randomUUID().toString(),
             title = snap.title,
             content = snap.content,
             isChecklist = snap.isChecklist,
@@ -1049,7 +1049,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         pendingNewNoteId = 0L
         resetUndoHistory()
         val cached = latestNotesCache[note.id]
-        val resolvedNote = if (cached != null && cached.updatedAt >= note.updatedAt) cached else note
+        val resolvedNote = if (!note.isArchived && cached != null && cached.updatedAt >= note.updatedAt) cached else note
         if (resolvedNote.isArchived && ArchiveVaultSecurity.getVaultStatus(getApplication()) == ArchiveVaultSecurity.VaultStatus.ENABLED &&
             ArchiveVaultSecurity.isVaultLocked(getApplication())) return
 
@@ -1173,14 +1173,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val storageGeneration = com.focusbyrj.app.data.note.NotesStorageVersion.current()
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val fresh = repository.getNoteByIdSync(noteId)
-                val cached = latestNotesCache[noteId]
-                val noteToOpen = when {
-                    fresh != null && cached != null -> if (cached.updatedAt >= fresh.updatedAt) cached else fresh
-                    fresh != null -> fresh
-                    // A deleted row must never be revived from the presentation cache.
-                    else -> null
-                }
+                val noteToOpen = repository.getNoteByIdSync(noteId)
                 withContext(Dispatchers.Main) {
                     if (generation != noteOpenGeneration || _editingState.value != null || recordingState.value.isSessionOpen ||
                         storageGeneration != com.focusbyrj.app.data.note.NotesStorageVersion.current()) return@withContext
@@ -1189,7 +1182,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         return@withContext
                     }
                     _returnRouteOnClose.value = returnRoute
-                    if (noteToOpen.isArchived && ArchiveVaultSecurity.getVaultStatus(getApplication()) == ArchiveVaultSecurity.VaultStatus.ENABLED && !_isVaultUnlocked.value) {
+                    if (noteToOpen.isArchived && ArchiveVaultSecurity.isVaultLocked(getApplication())) {
                         setFolder(NoteFolder.ARCHIVE)
                     } else openExistingNote(noteToOpen)
                 }
@@ -1498,17 +1491,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         persistCurrentEditorState()
     }
 
-    /**
-     * Debounced undo snapshot — only pushes a snapshot after the user pauses typing for
-     * 800 ms. This gives paragraph-level undo granularity instead of per-keystroke undo,
-     * which is what users expect from a production notes app.
-     */
+    /** Group consecutive typing into one undo step, capturing the text before the first edit. */
     private fun scheduleDebouncedUndoSnapshot() {
+        if (undoPushJob?.isActive != true) pushUndoSnapshot()
         undoPushJob?.cancel()
-        undoPushJob = viewModelScope.launch {
-            delay(800L)
-            pushUndoSnapshot()
-        }
+        undoPushJob = viewModelScope.launch { delay(800L) }
     }
 
     fun toggleEditorPin() {

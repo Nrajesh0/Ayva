@@ -31,7 +31,14 @@ object FocusSessionManager {
             ticker = scope.launch {
                 while (isActive && activeState.value) {
                     delay(1000)
-                    refresh(currentContext ?: break)
+                    val app = currentContext ?: break
+                    try {
+                        com.focusbyrj.app.util.backup.MaintenanceGate.shared { refresh(app) }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("FocusSession", "Timer refresh deferred until the next tick", error)
+                    }
                 }
             }
         }

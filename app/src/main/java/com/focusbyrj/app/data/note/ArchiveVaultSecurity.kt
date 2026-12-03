@@ -77,8 +77,7 @@ object ArchiveVaultSecurity {
         return cipher.doFinal(wrappedVdk)
     }
 
-    /** Initial setup can be interrupted after credentials commit. Retry sealing with
-     * the authenticated VDK; a failure never exposes a partially opened vault. */
+    /** Seal new archives and recover legacy metadata before publishing the authenticated key. */
     private fun sealArchivedNotes(
         context: Context, vdk: ByteArray, expectedGeneration: Long? = null, stillActive: () -> Boolean = { true }
     ) {
@@ -314,6 +313,13 @@ object ArchiveVaultSecurity {
         pin: String,
         mnemonicWords: List<String>? = null,
         isPhraseBackedUp: Boolean = true
+    ): Boolean {
+        if (pin.length != 6 || !pin.all { it.isDigit() }) return false
+        return changeVaultProtection(context) { setPasscodeDuringMaintenance(context, pin, mnemonicWords, isPhraseBackedUp) }
+    }
+
+    internal fun setPasscodeDuringMaintenance(
+        context: Context, pin: String, mnemonicWords: List<String>? = null, isPhraseBackedUp: Boolean = true
     ): Boolean = synchronized(credentialOperations) {
         val operationGeneration = synchronized(this) {
             clearMediaReturn()
@@ -412,14 +418,12 @@ object ArchiveVaultSecurity {
                     .remove(KEY_RECOVERY_BACKED_UP)
             }
 
-            val committed = synchronized(this) {
+            check(com.focusbyrj.app.util.backup.MaintenanceGate.requiresDurableCommit)
+            if (!hasExistingVdk) sealArchivedNotes(appContext, finalVdk, operationGeneration)
+            return synchronized(this) {
                 if (authenticationGeneration.get() != operationGeneration) return false
-                editor.commit().also { saved ->
-                    if (saved) publishKey(finalVdk)
-                }
+                editor.commit().also { saved -> if (saved) publishKey(finalVdk) }
             }
-            if (committed && !hasExistingVdk) sealArchivedNotes(appContext, finalVdk, operationGeneration)
-            return committed
         } catch (e: Exception) {
             Log.e(TAG, "Failed to set vault passcode", e)
             if (status != VaultStatus.ENABLED) lockVault()
@@ -575,11 +579,26 @@ object ArchiveVaultSecurity {
         return 0L
     }
 
+    private fun changeVaultProtection(context: Context, change: () -> Boolean): Boolean =
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            com.focusbyrj.app.util.backup.RestoreJournal.mutate(context, vaultChange = true) {
+                com.focusbyrj.app.util.backup.DataSafetyManager.duringSnapshotPinChange {
+                    if (change()) Result.success(true)
+                    else Result.failure(IllegalStateException("Vault protection change did not finish"))
+                }
+            }.getOrDefault(false)
+        }
+
     /**
      * Disables the passcode protection for the Archive Secret Vault.
      * Restores all encrypted archived notes back to plaintext so user notes remain accessible.
      */
-    fun disablePasscode(context: Context): Boolean = synchronized(credentialOperations) {
+    fun disablePasscode(context: Context): Boolean {
+        if (getVaultStatus(context) == VaultStatus.ENABLED && !keyAvailable.value) return false
+        return changeVaultProtection(context) { disableDuringMaintenance(context) }
+    }
+
+    private fun disableDuringMaintenance(context: Context): Boolean = synchronized(credentialOperations) {
         synchronized(this) {
             clearMediaReturn()
             authenticationGeneration.incrementAndGet()
@@ -592,63 +611,61 @@ object ArchiveVaultSecurity {
             return false
         }
 
-        com.focusbyrj.app.util.backup.DataSafetyManager.duringSnapshotPinChange {
-            if (activeSubKey != null) {
-                try {
-                    kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO + com.focusbyrj.app.util.backup.MaintenanceGate.inheritedContext()) {
-                        val noteDb = NoteDatabase.getInstance(appContext)
-                        noteDb.withTransaction {
-                            val targetNotes = noteDb.noteDao().getAllNotesList().filter {
-                                it.isArchived || com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(it)
-                            }
-                            for (note in targetNotes) {
-                                if (com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(note)) {
-                                    when (val result = com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.tryDecryptNotePayload(note, activeSubKey)) {
-                                        is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.Success -> {
-                                            noteDb.noteDao().updateNote(result.note)
-                                        }
-                                        is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.NotEncrypted -> {
-                                            // Already plaintext
-                                        }
-                                        else -> {
-                                            throw IllegalStateException("Cannot disable passcode: note ${note.id} failed decryption ($result). Preserving vault credentials to prevent permanent data loss.")
-                                        }
+        if (activeSubKey != null) {
+            try {
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO + com.focusbyrj.app.util.backup.MaintenanceGate.inheritedContext()) {
+                    val noteDb = NoteDatabase.getInstance(appContext)
+                    noteDb.withTransaction {
+                        val targetNotes = noteDb.noteDao().getAllNotesList().filter {
+                            it.isArchived || com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(it)
+                        }
+                        for (note in targetNotes) {
+                            if (com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.isVaultEncrypted(note)) {
+                                when (val result = com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.tryDecryptNotePayload(note, activeSubKey)) {
+                                    is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.Success -> {
+                                        noteDb.noteDao().updateNote(result.note)
+                                    }
+                                    is com.focusbyrj.app.util.crypto.VaultPayloadEncryptor.DecryptionResult.NotEncrypted -> {
+                                        // Already plaintext
+                                    }
+                                    else -> {
+                                        throw IllegalStateException("Cannot disable passcode: note ${note.id} failed decryption ($result). Preserving vault credentials to prevent permanent data loss.")
                                     }
                                 }
                             }
-                            com.focusbyrj.app.util.backup.DataSafetyManager.removeSnapshotPinProtection(context, activeSubKey)
                         }
+                        com.focusbyrj.app.util.backup.DataSafetyManager.removeSnapshotPinProtection(context, activeSubKey)
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to decrypt archived notes when disabling vault passcode", e)
-                    return@duringSnapshotPinChange false
-                } finally {
-                    Arrays.fill(activeSubKey, 0.toByte())
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to decrypt archived notes when disabling vault passcode", e)
+                return false
+            } finally {
+                Arrays.fill(activeSubKey, 0.toByte())
             }
-            lockVault()
-            inMemoryLockoutElapsed = 0L
-            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putString(KEY_STATUS, "disabled")
-                .remove(KEY_SALT)
-                .remove(KEY_HASH)
-                .remove(KEY_IV)
-                .remove(KEY_KDF_TYPE)
-                .remove(KEY_WRAPPED_VAULT_DATA_KEY)
-                .remove(KEY_WRAPPED_VAULT_DATA_KEY_IV)
-                .remove(KEY_VAULT_DATA_KEY_VERSION)
-                .remove(KEY_RECOVERY_CIPHERTEXT)
-                .remove(KEY_RECOVERY_IV)
-                .remove(KEY_RECOVERY_SALT)
-                .remove(KEY_RECOVERY_ENABLED)
-                .remove(KEY_RECOVERY_PHRASE_CIPHERTEXT)
-                .remove(KEY_RECOVERY_PHRASE_IV)
-                .remove(KEY_RECOVERY_BACKED_UP)
-                .putInt(KEY_FAILED_ATTEMPTS, 0)
-                .putLong(KEY_LOCKOUT_UNTIL, 0L)
-                .commit()
         }
+        lockVault()
+        inMemoryLockoutElapsed = 0L
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_STATUS, "disabled")
+            .remove(KEY_SALT)
+            .remove(KEY_HASH)
+            .remove(KEY_IV)
+            .remove(KEY_KDF_TYPE)
+            .remove(KEY_WRAPPED_VAULT_DATA_KEY)
+            .remove(KEY_WRAPPED_VAULT_DATA_KEY_IV)
+            .remove(KEY_VAULT_DATA_KEY_VERSION)
+            .remove(KEY_RECOVERY_CIPHERTEXT)
+            .remove(KEY_RECOVERY_IV)
+            .remove(KEY_RECOVERY_SALT)
+            .remove(KEY_RECOVERY_ENABLED)
+            .remove(KEY_RECOVERY_PHRASE_CIPHERTEXT)
+            .remove(KEY_RECOVERY_PHRASE_IV)
+            .remove(KEY_RECOVERY_BACKED_UP)
+            .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_LOCKOUT_UNTIL, 0L)
+            .commit()
     }
 
     /**

@@ -212,41 +212,35 @@ fun QuickEditNoteOverlay(
     // Load existing note
     LaunchedEffect(noteId) {
         if (noteId != null && noteId > 0) {
-            withContext(Dispatchers.IO) {
-                val cached = NotesViewModel.latestNotesCache[noteId]
-                val dbNote = noteDao.getNoteByIdSync(noteId)
-                val entity = when {
-                    cached != null && dbNote != null -> if (cached.updatedAt >= dbNote.updatedAt) cached else dbNote
-                    dbNote != null -> dbNote
-                    cached != null -> cached
-                    else -> null
-                }
-                if (entity != null) {
-                    if (entity.isTrashed) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(appContext, "Cannot edit trashed note.", Toast.LENGTH_SHORT).show()
-                            onDismiss()
-                        }
-                        return@withContext
-                    }
-                    if (entity.isArchived && com.focusbyrj.app.data.note.ArchiveVaultSecurity.getVaultStatus(appContext) == com.focusbyrj.app.data.note.ArchiveVaultSecurity.VaultStatus.ENABLED) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(appContext, "Secret Vault note is protected. Open main app to unlock.", Toast.LENGTH_SHORT).show()
-                            onDismiss()
-                        }
-                        return@withContext
-                    }
-                    loadedNote = entity
-                    title = entity.title
-                    content = entity.content
-                    isChecklistMode = entity.isChecklist
-                    colorKey = entity.colorKey
-                    isPinned = entity.isPinned
-                    checklistItems.clear()
-                    checklistItems.addAll(entity.getChecklistItems())
-                }
+            val entity = withContext(Dispatchers.IO) { noteDao.getNoteByIdSync(noteId) }
+            if (entity == null || entity.isTrashed ||
+                (entity.isArchived && com.focusbyrj.app.data.note.ArchiveVaultSecurity.getVaultStatus(appContext) ==
+                    com.focusbyrj.app.data.note.ArchiveVaultSecurity.VaultStatus.ENABLED)) {
+                Toast.makeText(context, "This note is unavailable for widget editing.", Toast.LENGTH_SHORT).show()
+                onDismiss()
+                return@LaunchedEffect
             }
+            val format = com.focusbyrj.app.ui.screens.notes.NotesnookBlockManager
+            if (entity.content.contains(format.BLOCKS_PREFIX) || entity.content.contains(format.ALT_BLOCKS_START) ||
+                entity.content.contains("<!--TABLE_START:")) {
+                context.startActivity(Intent(context, com.focusbyrj.app.MainActivity::class.java).putExtra("open_note_id", entity.id))
+                onDismiss()
+                return@LaunchedEffect
+            }
+            loadedNote = entity
+            title = entity.title
+            content = entity.content
+            isChecklistMode = entity.isChecklist
+            colorKey = entity.colorKey
+            isPinned = entity.isPinned
+            checklistItems.clear()
+            checklistItems.addAll(entity.getChecklistItems())
         }
+    }
+
+    if (noteId != null && loadedNote == null) {
+        androidx.compose.material3.CircularProgressIndicator()
+        return
     }
 
     // Voice dictation launcher
@@ -284,8 +278,10 @@ fun QuickEditNoteOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (autoVoice) {
+    var voiceLaunched by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(autoVoice) {
+        if (autoVoice && !voiceLaunched) {
+            voiceLaunched = true
             startVoiceDictation()
         }
     }
@@ -293,82 +289,76 @@ fun QuickEditNoteOverlay(
     val storageGeneration = remember { com.focusbyrj.app.data.note.NotesStorageVersion.current() }
     val saveMutex = remember { kotlinx.coroutines.sync.Mutex() }
     fun saveNote(andFinish: Boolean = true) {
-        scope.launch(Dispatchers.IO) {
+        scope.launch {
             saveMutex.lock()
             try {
-            android.util.Log.d("QuickNoteEditor", "Saving note; close after save: $andFinish")
-            check(storageGeneration == com.focusbyrj.app.data.note.NotesStorageVersion.current()) {
-                "Notes were restored. Your draft is retained; reopen the latest note before merging."
-            }
-            val trimmedTitle = title.trim()
-            val trimmedContent = content.trim()
-            val hasChecklistItems = checklistItems.any { it.text.isNotBlank() }
+                android.util.Log.d("QuickNoteEditor", "Saving note; close after save: $andFinish")
+                check(storageGeneration == com.focusbyrj.app.data.note.NotesStorageVersion.current()) {
+                    "Notes were restored. Your draft is retained; reopen the latest note before merging."
+                }
+                val trimmedTitle = title.trim()
+                val trimmedContent = content.trim()
+                val hasChecklistItems = checklistItems.any { it.text.isNotBlank() }
 
-            val jsonChecklist = ChecklistItem.listToJson(checklistItems.toList())
-            val candidate = loadedNote?.copy(
-                title = trimmedTitle,
-                content = trimmedContent,
-                isChecklist = isChecklistMode,
-                checklistJson = jsonChecklist,
-                colorKey = colorKey,
-                isPinned = isPinned,
-                updatedAt = System.currentTimeMillis()
-            ) ?: NoteEntity(
-                title = trimmedTitle,
-                content = trimmedContent,
-                isChecklist = isChecklistMode,
-                checklistJson = jsonChecklist,
-                colorKey = colorKey,
-                isPinned = isPinned,
-                createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis()
-            )
+                val jsonChecklist = ChecklistItem.listToJson(checklistItems.toList())
+                val candidate = loadedNote?.copy(
+                    title = trimmedTitle,
+                    content = trimmedContent,
+                    isChecklist = isChecklistMode,
+                    checklistJson = jsonChecklist,
+                    colorKey = colorKey,
+                    isPinned = isPinned,
+                    updatedAt = System.currentTimeMillis()
+                ) ?: NoteEntity(
+                    title = trimmedTitle,
+                    content = trimmedContent,
+                    isChecklist = isChecklistMode,
+                    checklistJson = jsonChecklist,
+                    colorKey = colorKey,
+                    isPinned = isPinned,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis()
+                )
 
-            if (candidate.isEmptyNote()) {
-                // If it was already in DB and completely empty (no text, checklist, images, audio, labels), soft-delete it
-                if (loadedNote != null && loadedNote!!.id > 0) {
-                    val toDelete = loadedNote!!
-                    val now = System.currentTimeMillis()
-                    com.focusbyrj.app.util.backup.DataSafetyManager.writePreOpSnapshot(appContext, noteDao, "empty_note_soft_delete")
-                    check(noteDao.compareAndSave(toDelete.copy(isTrashed = true, trashedAt = now, updatedAt = now), toDelete.updatedAt) != null) {
-                        "This note changed elsewhere. Your draft is retained."
+                if (candidate.isEmptyNote()) {
+                    // If it was already in DB and completely empty (no text, checklist, images, audio, labels), soft-delete it
+                    if (andFinish && loadedNote != null && loadedNote!!.id > 0) {
+                        val toDelete = loadedNote!!
+                        val now = System.currentTimeMillis()
+                        checkNotNull(com.focusbyrj.app.util.backup.DataSafetyManager.writePreOpSnapshot(appContext, noteDao, "empty_note_soft_delete"))
+                        check(noteDao.compareAndSave(toDelete.copy(isTrashed = true, trashedAt = now, updatedAt = now), toDelete.updatedAt) != null) {
+                            "This note changed elsewhere. Your draft is retained."
+                        }
+                        NotesViewModel.latestNotesCache.remove(toDelete.id)
+                        loadedNote = null
                     }
-                    NotesViewModel.latestNotesCache.remove(toDelete.id)
-                    loadedNote = null
-                }
-            } else {
-                if (loadedNote != null && loadedNote!!.id > 0) {
-                    val saved = noteDao.compareAndSave(candidate, loadedNote!!.updatedAt)
-                        ?: throw IllegalStateException("This note changed elsewhere. Your draft is retained; reopen the latest note before merging.")
-                    loadedNote = saved
-                    NotesViewModel.latestNotesCache[saved.id] = saved
                 } else {
-                    val newId = noteDao.insertNote(candidate)
-                    val inserted = candidate.copy(id = newId)
-                    loadedNote = inserted
-                    NotesViewModel.latestNotesCache[newId] = inserted
+                    if (loadedNote != null && loadedNote!!.id > 0) {
+                        val saved = noteDao.compareAndSave(candidate, loadedNote!!.updatedAt)
+                            ?: throw IllegalStateException("This note changed elsewhere. Your draft is retained; reopen the latest note before merging.")
+                        loadedNote = saved
+                        NotesViewModel.latestNotesCache[saved.id] = saved
+                    } else {
+                        val newId = noteDao.insertNote(candidate)
+                        val inserted = candidate.copy(id = newId)
+                        loadedNote = inserted
+                        NotesViewModel.latestNotesCache[newId] = inserted
+                    }
                 }
-            }
-            if (appWidgetId != null && appWidgetId != android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) {
-                val finalId = loadedNote?.id
-                if (finalId != null && finalId > 0) {
-                    NoteWidgetConfigHelper.setCurrentNoteId(appContext, appWidgetId, finalId)
-                    NoteWidgetConfigHelper.setCurrentIndex(appContext, appWidgetId, 0)
+                if (appWidgetId != null && appWidgetId != android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val finalId = loadedNote?.id
+                    if (finalId != null && finalId > 0) {
+                        NoteWidgetConfigHelper.setCurrentNoteId(appContext, appWidgetId, finalId)
+                        NoteWidgetConfigHelper.setCurrentIndex(appContext, appWidgetId, 0)
+                    }
                 }
-            }
-            try {
-                NoteWidgetProvider.updateAllWidgets(appContext)
-            } catch (_: Exception) {}
-            withContext(Dispatchers.Main) {
-                if (andFinish) {
-                    onSaved()
-                }
-            }
+                try {
+                    withContext(Dispatchers.IO) { NoteWidgetProvider.updateAllWidgets(appContext) }
+                } catch (_: Exception) {}
+                if (andFinish) onSaved()
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(appContext, error.message ?: "Could not save note. Your draft is retained.", Toast.LENGTH_LONG).show()
-                }
+                Toast.makeText(appContext, error.message ?: "Could not save note. Your draft is retained.", Toast.LENGTH_LONG).show()
             } finally { saveMutex.unlock() }
         }
     }

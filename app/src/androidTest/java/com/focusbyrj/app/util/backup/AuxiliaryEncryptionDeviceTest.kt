@@ -40,6 +40,41 @@ class AuxiliaryEncryptionDeviceTest {
         assertTrue(words.all { it.isMastered == 0 && it.isBookmarked == 0 && it.learnedAt == null })
     }
 
+    @Test fun upgradedSqlCipherReadsAndUpdatesAnExistingVersionFourDatabase() {
+        val name = "cipher-upgrade-fixture.db"
+        val file = app.getDatabasePath(name)
+        app.deleteDatabase(name)
+        file.parentFile!!.mkdirs()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.context.assets.open("sqlcipher-4.5.4.db").use { source ->
+            file.outputStream().use { source.copyTo(it) }
+        }
+        // The fixture was written by SQLCipher 4.5.4 using a binary passphrase, including NUL.
+        val passphrase = ByteArray(32) { (it * 17).toByte() }
+        val factory = com.focusbyrj.app.data.PreservingSqlCipherFactory(passphrase)
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(app).name(name)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = error("Fixture was replaced")
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                    error("Fixture schema was altered")
+            }).build()
+        try {
+            factory.create(config).use { helper ->
+                helper.writableDatabase.query("SELECT content FROM notes").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("legacy note", it.getString(0))
+                }
+                helper.writableDatabase.execSQL("INSERT INTO notes VALUES ('new note')")
+            }
+            factory.create(config).use { helper ->
+                helper.readableDatabase.query("SELECT COUNT(*) FROM notes").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(2, it.getInt(0))
+                }
+            }
+        } finally { app.deleteDatabase(name) }
+    }
+
     @Test fun historyIsEncryptedAtRestAndPortableEncodingIsValidated() {
         val prefs = app.getSharedPreferences(CompletedTaskHistoryManager.PREFS_NAME, 0)
         val before = prefs.getString(CompletedTaskHistoryManager.KEY_HISTORY, null)

@@ -9,6 +9,7 @@ package com.focusbyrj.app.util.backup
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import com.focusbyrj.app.util.LicenseManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -85,7 +86,7 @@ object BackupRestoreManager {
         "summary_quotes_deck",
         "enclave_identity_prefs",
         "streak_preferences",
-        "focus_license_prefs",
+        LicenseManager.PREFS_NAME,
         "note_widget_prefs",
         "todo_widget_prefs",
         "todo_widget_theme_prefs",
@@ -365,6 +366,7 @@ object BackupRestoreManager {
                     val pObj = JSONObject()
                     val tObj = JSONObject()
                     map.forEach { (k, v) ->
+                        if (prefName == LicenseManager.PREFS_NAME && k != LicenseManager.SIGNED_LICENSE) return@forEach
                         if (prefName in setOf("focus_economy_prefs", "focus_stats_prefs") && k in setOf("reward_delivery_id", "reward_delivery_ids")) return@forEach
                         when (v) {
                             is Boolean -> {
@@ -756,7 +758,7 @@ object BackupRestoreManager {
                 } else {
                     // Vault is NOT configured or disabled on this device!
                     if (vaultPin != null && vaultPin.length == 6) {
-                        val setSuccess = ArchiveVaultSecurity.setPasscode(app, vaultPin)
+                        val setSuccess = ArchiveVaultSecurity.setPasscodeDuringMaintenance(app, vaultPin)
                         if (!setSuccess) {
                             throw IllegalStateException("Failed to configure Secret Archive Vault with provided PIN.")
                         }
@@ -1126,6 +1128,13 @@ object BackupRestoreManager {
                         continue
                     }
                     val pObj = prefsObj.getJSONObject(prefName)
+                    if (prefName == LicenseManager.PREFS_NAME) {
+                        val token = pObj.optString(LicenseManager.SIGNED_LICENSE)
+                        if (LicenseManager.validLicense(token)) {
+                            check(app.getSharedPreferences(prefName, 0).edit().putString(LicenseManager.SIGNED_LICENSE, token).commit())
+                        }
+                        continue
+                    }
                     if (prefName == PortableNoteSettings.PROFILE_PINS) continue
                     if (prefName == "note_widget_prefs") {
                         if (PortableNoteSettings.restoreWidgets(app, pObj, cleanRestore, restoredNoteIds,

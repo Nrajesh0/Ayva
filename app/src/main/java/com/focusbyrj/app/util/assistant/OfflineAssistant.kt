@@ -1337,7 +1337,7 @@ object OfflineAssistant {
         val old = Calendar.getInstance().apply { timeInMillis = previous }
         return Calendar.getInstance().apply { timeInMillis = date; set(Calendar.HOUR_OF_DAY, old.get(Calendar.HOUR_OF_DAY)); set(Calendar.MINUTE, old.get(Calendar.MINUTE)); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     }
-    private fun durationMinutes(text: String): Int? {
+    internal fun durationMinutes(text: String): Int? {
         val matches = Regex("(?<![\\p{L}\\p{N}.])-?\\d+(?:\\.\\d+)?\\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)?\\b").findAll(text).toList()
         if (matches.size != 1) return null
         val raw = matches.single().value
