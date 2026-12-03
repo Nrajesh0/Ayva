@@ -45,8 +45,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +60,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+@Composable
+private fun rememberAudioDuration(audioUri: String, playbackDurationMs: Long = 0L): Long {
+    var metadataDurationMs by remember(audioUri) { mutableLongStateOf(0L) }
+    LaunchedEffect(audioUri, playbackDurationMs > 0L) {
+        if (playbackDurationMs <= 0L && metadataDurationMs == 0L) {
+            metadataDurationMs = AudioMemoManager.getAudioDurationMs(audioUri)
+        }
+    }
+    return playbackDurationMs.takeIf { it > 0L } ?: metadataDurationMs
+}
 
 /**
  * Google Keep style Compact Audio Player for note cards in the notes grid.
@@ -72,9 +85,7 @@ fun AudioPlayerCardCompact(
     modifier: Modifier = Modifier,
     textColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
-    val durationMs = remember(audioUri) {
-        AudioMemoManager.getAudioDurationMs(audioUri)
-    }
+    val durationMs = rememberAudioDuration(audioUri)
     val durationText = AudioMemoManager.formatDuration(durationMs)
 
     val transition = rememberInfiniteTransition(label = "wave")
@@ -168,10 +179,7 @@ fun AudioPlayerEditorItem(
     modifier: Modifier = Modifier,
     textColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
-    val estimatedDuration = remember(audioUri) {
-        if (durationMs > 0) durationMs.toLong() else AudioMemoManager.getAudioDurationMs(audioUri)
-    }
-    val actualDuration = if (durationMs > 0) durationMs.toLong() else estimatedDuration
+    val actualDuration = rememberAudioDuration(audioUri, durationMs.toLong())
     val currentPos = currentPositionMs.toLong()
 
     var isDraggingSlider by remember { mutableStateOf(false) }

@@ -124,7 +124,13 @@ import com.focusbyrj.app.data.note.NoteEntity
 import com.focusbyrj.app.ui.screens.notes.NotesViewModel
 import com.focusbyrj.app.ui.screens.notes.KeepColorPalette
 import com.focusbyrj.app.ui.theme.FocusByRjTheme
+import com.focusbyrj.app.ui.components.PersistEditorDraft
+import com.focusbyrj.app.ui.components.rememberEditorDraft
+import com.focusbyrj.app.util.backup.DataSafetyManager
+import com.focusbyrj.app.util.backup.MaintenanceGate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import org.json.JSONObject
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -166,10 +172,7 @@ class QuickEditNoteActivity : ComponentActivity() {
                     onDismiss = {
                         finish()
                     },
-                    onSaved = {
-                        NoteWidgetProvider.updateAllWidgets(this@QuickEditNoteActivity.applicationContext)
-                        finish()
-                    }
+                    onSaved = { finish() }
                 )
             }
         }
@@ -209,39 +212,63 @@ fun QuickEditNoteOverlay(
     val contentFocusRequester = remember { FocusRequester() }
     val addItemFocusRequester = remember { FocusRequester() }
 
-    // Load existing note
-    LaunchedEffect(noteId) {
-        if (noteId != null && noteId > 0) {
-            val entity = withContext(Dispatchers.IO) { noteDao.getNoteByIdSync(noteId) }
-            if (entity == null || entity.isTrashed ||
-                (entity.isArchived && com.focusbyrj.app.data.note.ArchiveVaultSecurity.getVaultStatus(appContext) ==
-                    com.focusbyrj.app.data.note.ArchiveVaultSecurity.VaultStatus.ENABLED)) {
-                Toast.makeText(context, "This note is unavailable for widget editing.", Toast.LENGTH_SHORT).show()
-                onDismiss()
-                return@LaunchedEffect
+    val draftStore = rememberEditorDraft("quick-note:" + (noteId ?: "new:${appWidgetId ?: 0}"))
+    var ready by remember { mutableStateOf(false) }
+    var draftRevision by remember { mutableStateOf<Long?>(null) }
+    var draftLineage by remember { mutableStateOf("") }
+    val storageGeneration = remember { com.focusbyrj.app.data.note.NotesStorageVersion.current() }
+    LaunchedEffect(noteId, draftStore) {
+        val (entity, draft, lineage) = try {
+            withContext(Dispatchers.IO) {
+                Triple(noteId?.let { noteDao.getNoteByIdSync(it) }, draftStore.read(), DataSafetyManager.noteLineage(appContext))
             }
-            val format = com.focusbyrj.app.ui.screens.notes.NotesnookBlockManager
-            if (entity.content.contains(format.BLOCKS_PREFIX) || entity.content.contains(format.ALT_BLOCKS_START) ||
-                entity.content.contains("<!--TABLE_START:")) {
-                context.startActivity(Intent(context, com.focusbyrj.app.MainActivity::class.java).putExtra("open_note_id", entity.id))
-                onDismiss()
-                return@LaunchedEffect
-            }
-            loadedNote = entity
-            title = entity.title
-            content = entity.content
-            isChecklistMode = entity.isChecklist
-            colorKey = entity.colorKey
-            isPinned = entity.isPinned
-            checklistItems.clear()
-            checklistItems.addAll(entity.getChecklistItems())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("QuickNoteEditor", "Could not open note", error)
+            Toast.makeText(context, "Could not open this note. Try again.", Toast.LENGTH_LONG).show()
+            onDismiss()
+            return@LaunchedEffect
         }
+        if (noteId != null && (entity == null || entity.isTrashed ||
+                (entity.isArchived && com.focusbyrj.app.data.note.ArchiveVaultSecurity.getVaultStatus(appContext) ==
+                    com.focusbyrj.app.data.note.ArchiveVaultSecurity.VaultStatus.ENABLED))) {
+            Toast.makeText(context, "This note is unavailable for widget editing.", Toast.LENGTH_SHORT).show()
+            onDismiss()
+            return@LaunchedEffect
+        }
+        val format = com.focusbyrj.app.ui.screens.notes.NotesnookBlockManager
+        if (entity != null && (entity.content.contains(format.BLOCKS_PREFIX) ||
+                entity.content.contains(format.ALT_BLOCKS_START) || entity.content.contains("<!--TABLE_START:"))) {
+            context.startActivity(Intent(context, com.focusbyrj.app.MainActivity::class.java).putExtra("open_note_id", entity.id))
+            onDismiss()
+            return@LaunchedEffect
+        }
+
+        loadedNote = entity
+        draftRevision = entity?.let { draft.optLong("revision", it.updatedAt) }
+        draftLineage = draft.optString("lineage", lineage)
+        title = draft.optString("title", entity?.title.orEmpty())
+        content = draft.optString("content", entity?.content.orEmpty())
+        isChecklistMode = draft.optBoolean("checklist", entity?.isChecklist ?: initialIsChecklist)
+        colorKey = draft.optString("color", entity?.colorKey ?: "default")
+        isPinned = draft.optBoolean("pinned", entity?.isPinned ?: false)
+        checklistItems.addAll(ChecklistItem.listFromJson(draft.optString("items", entity?.checklistJson ?: "[]")))
+        ready = true
     }
 
-    if (noteId != null && loadedNote == null) {
+    if (!ready) {
         androidx.compose.material3.CircularProgressIndicator()
         return
     }
+
+    PersistEditorDraft(
+        draftStore,
+        JSONObject().put("title", title).put("content", content)
+            .put("checklist", isChecklistMode).put("items", ChecklistItem.listToJson(checklistItems))
+            .put("color", colorKey).put("pinned", isPinned).put("revision", draftRevision)
+            .put("lineage", draftLineage)
+    )
 
     // Voice dictation launcher
     val speechLauncher = rememberLauncherForActivityResult(
@@ -286,22 +313,21 @@ fun QuickEditNoteOverlay(
         }
     }
 
-    val storageGeneration = remember { com.focusbyrj.app.data.note.NotesStorageVersion.current() }
-    val saveMutex = remember { kotlinx.coroutines.sync.Mutex() }
-    fun saveNote(andFinish: Boolean = true) {
+    var saving by remember { mutableStateOf(false) }
+    fun saveNote() {
+        if (saving) return
+        saving = true
         scope.launch {
-            saveMutex.lock()
             try {
-                android.util.Log.d("QuickNoteEditor", "Saving note; close after save: $andFinish")
-                check(storageGeneration == com.focusbyrj.app.data.note.NotesStorageVersion.current()) {
-                    "Notes were restored. Your draft is retained; reopen the latest note before merging."
+                val original = loadedNote
+                check(original?.updatedAt == draftRevision) {
+                    "This note changed elsewhere. Your draft is retained. Copy your changes or discard and reopen the note."
                 }
                 val trimmedTitle = title.trim()
                 val trimmedContent = content.trim()
-                val hasChecklistItems = checklistItems.any { it.text.isNotBlank() }
 
                 val jsonChecklist = ChecklistItem.listToJson(checklistItems.toList())
-                val candidate = loadedNote?.copy(
+                val candidate = original?.copy(
                     title = trimmedTitle,
                     content = trimmedContent,
                     isChecklist = isChecklistMode,
@@ -320,59 +346,55 @@ fun QuickEditNoteOverlay(
                     updatedAt = System.currentTimeMillis()
                 )
 
-                if (candidate.isEmptyNote()) {
-                    // If it was already in DB and completely empty (no text, checklist, images, audio, labels), soft-delete it
-                    if (andFinish && loadedNote != null && loadedNote!!.id > 0) {
-                        val toDelete = loadedNote!!
-                        val now = System.currentTimeMillis()
-                        checkNotNull(com.focusbyrj.app.util.backup.DataSafetyManager.writePreOpSnapshot(appContext, noteDao, "empty_note_soft_delete"))
-                        check(noteDao.compareAndSave(toDelete.copy(isTrashed = true, trashedAt = now, updatedAt = now), toDelete.updatedAt) != null) {
-                            "This note changed elsewhere. Your draft is retained."
+                val saved = withContext(NonCancellable) {
+                    MaintenanceGate.shared {
+                        check(storageGeneration == com.focusbyrj.app.data.note.NotesStorageVersion.current() &&
+                            draftLineage == DataSafetyManager.noteLineage(appContext)) {
+                            "Notes were restored. Your draft is retained; copy your changes or discard and reopen the note."
                         }
-                        NotesViewModel.latestNotesCache.remove(toDelete.id)
-                        loadedNote = null
-                    }
-                } else {
-                    if (loadedNote != null && loadedNote!!.id > 0) {
-                        val saved = noteDao.compareAndSave(candidate, loadedNote!!.updatedAt)
-                            ?: throw IllegalStateException("This note changed elsewhere. Your draft is retained; reopen the latest note before merging.")
-                        loadedNote = saved
-                        NotesViewModel.latestNotesCache[saved.id] = saved
-                    } else {
-                        val newId = noteDao.insertNote(candidate)
-                        val inserted = candidate.copy(id = newId)
-                        loadedNote = inserted
-                        NotesViewModel.latestNotesCache[newId] = inserted
+                        val result = when {
+                            candidate.isEmptyNote() -> {
+                                if (original != null) {
+                                    val now = System.currentTimeMillis()
+                                    checkNotNull(DataSafetyManager.writePreOpSnapshot(appContext, noteDao, "empty_note_soft_delete")) {
+                                        "Could not create a recovery snapshot. Your note was kept."
+                                    }
+                                    checkNotNull(noteDao.compareAndSave(original.copy(isTrashed = true, trashedAt = now, updatedAt = now), original.updatedAt)) {
+                                        "This note changed elsewhere. Your draft is retained."
+                                    }
+                                }
+                                null
+                            }
+                            original != null -> checkNotNull(noteDao.compareAndSave(candidate, original.updatedAt)) {
+                                "This note changed elsewhere. Your draft is retained; reopen the latest note before merging."
+                            }
+                            else -> candidate.copy(id = noteDao.insertNote(candidate))
+                        }
+                        draftStore.discard()
+                        result
                     }
                 }
-                if (appWidgetId != null && appWidgetId != android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) {
-                    val finalId = loadedNote?.id
-                    if (finalId != null && finalId > 0) {
-                        NoteWidgetConfigHelper.setCurrentNoteId(appContext, appWidgetId, finalId)
-                        NoteWidgetConfigHelper.setCurrentIndex(appContext, appWidgetId, 0)
-                    }
-                }
+                if (saved != null) NotesViewModel.latestNotesCache[saved.id] = saved
+                else if (original != null) NotesViewModel.latestNotesCache.remove(original.id)
                 try {
-                    withContext(Dispatchers.IO) { NoteWidgetProvider.updateAllWidgets(appContext) }
-                } catch (_: Exception) {}
-                if (andFinish) onSaved()
+                    withContext(Dispatchers.IO) {
+                        val finalId = saved?.id
+                        if (appWidgetId != null && finalId != null) {
+                            NoteWidgetConfigHelper.setCurrentNoteId(appContext, appWidgetId, finalId)
+                            NoteWidgetConfigHelper.setCurrentIndex(appContext, appWidgetId, 0)
+                        }
+                        NoteWidgetProvider.updateAllWidgets(appContext)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("QuickNoteEditor", "Note saved; widget refresh deferred", error)
+                }
+                onSaved()
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 Toast.makeText(appContext, error.message ?: "Could not save note. Your draft is retained.", Toast.LENGTH_LONG).show()
-            } finally { saveMutex.unlock() }
-        }
-    }
-
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
-                saveNote(andFinish = false)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+            } finally { saving = false }
         }
     }
 
@@ -382,7 +404,7 @@ fun QuickEditNoteOverlay(
             showColorPicker = false
         } else {
             android.util.Log.d("QuickNoteEditor", "Back requested save and close")
-            saveNote(andFinish = true)
+            saveNote()
         }
     }
 
@@ -409,7 +431,7 @@ fun QuickEditNoteOverlay(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
-                    saveNote(andFinish = true)
+                    saveNote()
                 }
             )
             .imePadding(),
@@ -520,7 +542,7 @@ fun QuickEditNoteOverlay(
 
                     // Close / Dismiss
                     IconButton(
-                        onClick = { saveNote(andFinish = true) },
+                        onClick = { saveNote() },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
@@ -673,7 +695,6 @@ fun QuickEditNoteOverlay(
                                     if (idx > 0) {
                                         val moved = checklistItems.removeAt(idx)
                                         checklistItems.add(idx - 1, moved)
-                                        saveNote(andFinish = false)
                                     }
                                 },
                                 onMoveDown = {
@@ -681,7 +702,6 @@ fun QuickEditNoteOverlay(
                                     if (idx != -1 && idx < checklistItems.size - 1) {
                                         val moved = checklistItems.removeAt(idx)
                                         checklistItems.add(idx + 1, moved)
-                                        saveNote(andFinish = false)
                                     }
                                 },
                                 onToggle = {
@@ -692,7 +712,6 @@ fun QuickEditNoteOverlay(
                                         val completed = checklistItems.filter { it.isChecked }
                                         checklistItems.clear()
                                         checklistItems.addAll(uncompleted + completed)
-                                        saveNote(andFinish = false)
                                     }
                                 },
                                 onTextChange = { newTxt ->
@@ -715,17 +734,14 @@ fun QuickEditNoteOverlay(
                                             isChecked = false
                                         )
                                     )
-                                    saveNote(andFinish = false)
                                 },
                                 onDelete = {
                                     val idx = checklistItems.indexOfFirst { it.id == item.id }
                                     if (idx != -1) {
                                         if (checklistItems.size > 1) {
                                             checklistItems.removeAt(idx)
-                                            saveNote(andFinish = false)
                                         } else if (checklistItems.size == 1) {
                                             checklistItems[0] = checklistItems[0].copy(text = "")
-                                            saveNote(andFinish = false)
                                         }
                                     }
                                 }
@@ -749,7 +765,6 @@ fun QuickEditNoteOverlay(
                                                 isChecked = false
                                             )
                                         )
-                                        saveNote(andFinish = false)
                                     }
                                     .padding(vertical = 8.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -815,7 +830,6 @@ fun QuickEditNoteOverlay(
                                             if (idx > 0) {
                                                 val moved = checklistItems.removeAt(idx)
                                                 checklistItems.add(idx - 1, moved)
-                                                saveNote(andFinish = false)
                                             }
                                         },
                                         onMoveDown = {
@@ -823,7 +837,6 @@ fun QuickEditNoteOverlay(
                                             if (idx != -1 && idx < checklistItems.size - 1) {
                                                 val moved = checklistItems.removeAt(idx)
                                                 checklistItems.add(idx + 1, moved)
-                                                saveNote(andFinish = false)
                                             }
                                         },
                                         onToggle = {
@@ -834,7 +847,6 @@ fun QuickEditNoteOverlay(
                                                 val completed = checklistItems.filter { it.isChecked }
                                                 checklistItems.clear()
                                                 checklistItems.addAll(uncompleted + completed)
-                                                saveNote(andFinish = false)
                                             }
                                         },
                                         onTextChange = { newTxt ->
@@ -855,17 +867,14 @@ fun QuickEditNoteOverlay(
                                                     isChecked = false
                                                 )
                                             )
-                                            saveNote(andFinish = false)
                                         },
                                         onDelete = {
                                             val idx = checklistItems.indexOfFirst { it.id == item.id }
                                             if (idx != -1) {
                                                 if (checklistItems.size > 1) {
                                                     checklistItems.removeAt(idx)
-                                                    saveNote(andFinish = false)
                                                 } else if (checklistItems.size == 1) {
                                                     checklistItems[0] = checklistItems[0].copy(text = "")
-                                                    saveNote(andFinish = false)
                                                 }
                                             }
                                         }
@@ -905,7 +914,11 @@ fun QuickEditNoteOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = { onDismiss() }
+                            enabled = !saving,
+                            onClick = {
+                                draftStore.discard()
+                                onDismiss()
+                            }
                         ) {
                             Text("Discard", color = secondaryTextColor)
                         }
@@ -913,9 +926,8 @@ fun QuickEditNoteOverlay(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Button(
-                            onClick = {
-                                saveNote(andFinish = true)
-                            },
+                            enabled = !saving,
+                            onClick = { saveNote() },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF8AB4F8),

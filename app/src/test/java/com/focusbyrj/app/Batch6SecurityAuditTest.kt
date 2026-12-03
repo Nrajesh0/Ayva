@@ -205,7 +205,7 @@ class Batch6SecurityAuditTest {
      * without unhandled exceptions or resource leaks.
      */
     @Test
-    fun testAudioMemoManagerDurationSafeCleanupOnCorruptedFile() {
+    fun testAudioMemoManagerDurationSafeCleanupOnCorruptedFile() = runBlocking {
         val nonExistentPath = File(context.cacheDir, "non_existent_audio.m4a").absolutePath
         val duration = AudioMemoManager.getAudioDurationMs(nonExistentPath)
         assertEquals("Non-existent file should return 0 duration", 0L, duration)
@@ -806,7 +806,7 @@ class Batch6SecurityAuditTest {
      * BATCH-6-027: Verify AudioMemoManager.getAudioDurationMs securely clears decrypted audio byte buffers.
      */
     @Test
-    fun testAudioMemoManagerDurationZeroesDecryptedBuffer() {
+    fun testAudioMemoManagerDurationZeroesDecryptedBuffer() = runBlocking {
         val audioDir = File(context.filesDir, "keep_audio").apply { mkdirs() }
         val testAudio = File(audioDir, "memo_zero_test.m4a")
         val secretAudioData = "SECRET_VOICE_MEMO_CONTENT_BYTES".toByteArray()

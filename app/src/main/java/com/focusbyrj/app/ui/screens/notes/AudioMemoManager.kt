@@ -235,20 +235,24 @@ class AudioMemoManager(private val context: Context) {
             return String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
         }
 
-        fun getAudioDurationMs(path: String): Long {
+        // Several cards can appear together. Decode only one metadata buffer at a time.
+        private val durationDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+        suspend fun getAudioDurationMs(path: String): Long = withContext(durationDispatcher) {
             var mmr: android.media.MediaMetadataRetriever? = null
             var decryptedBytes: ByteArray? = null
-            return try {
+            try {
                 val file = File(path)
-                if (!file.exists()) return 0L
+                if (!file.isFile) return@withContext 0L
                 val retriever = android.media.MediaMetadataRetriever()
                 mmr = retriever
-                val bytes = com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file)
-                decryptedBytes = bytes
-                if (bytes != null && com.focusbyrj.app.util.crypto.EncryptedMediaStorage.isEncrypted(file)) {
+                if (com.focusbyrj.app.util.crypto.EncryptedMediaStorage.isEncrypted(file)) {
+                    val bytes = com.focusbyrj.app.util.crypto.EncryptedMediaStorage.readDecryptedBytes(file)
+                        ?: return@withContext 0L
+                    decryptedBytes = bytes
                     retriever.setDataSource(object : android.media.MediaDataSource() {
                         override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                            if (position >= bytes.size) return -1
+                            if (position !in 0 until bytes.size.toLong()) return -1
                             val length = minOf(size, (bytes.size - position).toInt())
                             System.arraycopy(bytes, position.toInt(), buffer, offset, length)
                             return length
@@ -261,7 +265,9 @@ class AudioMemoManager(private val context: Context) {
                 }
                 val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                 durationStr?.toLongOrNull() ?: 0L
-            } catch (_: Throwable) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 0L
             } finally {
                 try {
