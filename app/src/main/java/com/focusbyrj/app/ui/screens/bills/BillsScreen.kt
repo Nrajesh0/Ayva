@@ -79,7 +79,7 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
         }
 
         fun complete(item: BillOccurrence) {
-            scope.launch {
+            scope.launch(Dispatchers.Main.immediate) {
                 var receipt: BillCompletion? = null
                 if (!billWrite(context) {
                     receipt = BillsStore.complete(context, item.bill.id, item.number, item.due, today)

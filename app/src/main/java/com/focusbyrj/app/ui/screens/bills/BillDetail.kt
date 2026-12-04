@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.focusbyrj.app.data.bills.*
 import com.focusbyrj.app.service.BillReminders
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -44,11 +45,11 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     fun modify(updated: Bill) {
-        scope.launch { billWrite(context) { BillsStore.save(context, updated, bill) } }
+        scope.launch(Dispatchers.Main.immediate) { billWrite(context) { BillsStore.save(context, updated, bill) } }
     }
 
     fun record(item: BillOccurrence) {
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             var receipt: BillCompletion? = null
             if (!billWrite(context) { receipt = BillsStore.complete(context, bill.id, item.number, item.due, today) }) return@launch
             val saved = receipt ?: return@launch
@@ -158,7 +159,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                     val until = BillReminders.snoozeUntil()
                     val clock = until.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
                     EditorOption("Snooze", "${shortBillDate(until.toLocalDate())} · $clock", onClick = {
-                        scope.launch {
+                        scope.launch(Dispatchers.Main.immediate) {
                             try {
                                 if (BillReminders.snooze(context, first)) snackbars.showSnackbar("Reminder snoozed")
                             } catch (cancelled: CancellationException) {
@@ -183,7 +184,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                         "Recorded ${shortBillDate(receipt.recorded)}", bill.kind, {}, Modifier.animateItem(),
                         value = receipt.amount?.let { billMoney(it, bill.currency) }) {
                         if (!bill.archived && bill.occurrence(receipt.number)?.due == receipt.due) {
-                            TextButton(onClick = { scope.launch { billWrite(context) { BillsStore.undo(context, bill.id, receipt) } } }) {
+                            TextButton(onClick = { scope.launch(Dispatchers.Main.immediate) { billWrite(context) { BillsStore.undo(context, bill.id, receipt) } } }) {
                                 Text("Undo")
                             }
                         }
@@ -200,7 +201,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         confirmButton = { TextButton(onClick = {
             confirmDelete = false
-            scope.launch { if (billWrite(context) { BillsStore.remove(context, bill) }) back() }
+            scope.launch(Dispatchers.Main.immediate) { if (billWrite(context) { BillsStore.remove(context, bill) }) back() }
         }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
     )
 }

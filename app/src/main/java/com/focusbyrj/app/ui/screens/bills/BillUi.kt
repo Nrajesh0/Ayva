@@ -113,7 +113,9 @@ internal suspend fun billWrite(context: Context, write: () -> Unit): Boolean = t
 } catch (failure: Exception) {
     val message = if (failure is IllegalArgumentException || failure is IllegalStateException) failure.message
         else null
-    Toast.makeText(context, message ?: "Couldn’t save. Try again.", Toast.LENGTH_SHORT).show()
+    withContext(Dispatchers.Main.immediate) {
+        Toast.makeText(context, message ?: "Couldn’t save. Try again.", Toast.LENGTH_SHORT).show()
+    }
     false
 }
 

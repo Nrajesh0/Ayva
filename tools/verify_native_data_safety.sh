@@ -9,7 +9,7 @@ collect_evidence() {
     adb pull /sdcard/Android/data/com.focusbyrj.app/files build/native-verification/screenshots/ > build/native-verification/screenshot-copy.txt 2>&1
   fi
 }
-trap 'native_exit_code=$?; collect_evidence; exit "$native_exit_code"' EXIT
+trap 'native_exit_code=$?; collect_evidence; if [ "$native_exit_code" -ne 0 ] && [ -f build/native-verification/logcat.txt ]; then echo "=== Native failure logcat summary ==="; grep -E "lowmemorykiller|FATAL|AndroidRuntime|SIGSEGV|SIGABRT|has died|dlopen|UnsatisfiedLinkError" build/native-verification/logcat.txt | tail -n 40 || true; fi; exit "$native_exit_code"' EXIT
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 runner=com.focusbyrj.app.test/androidx.test.runner.AndroidJUnitRunner

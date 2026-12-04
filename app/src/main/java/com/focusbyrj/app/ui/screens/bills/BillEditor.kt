@@ -154,7 +154,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
             return
         }
         saving = true
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             if (original == null && kind == BillKind.CARD && final.bank.isNotBlank() && final.lastFour.isNotBlank() && !allowDuplicate) {
                 duplicate = try {
                     withContext(Dispatchers.IO) {
