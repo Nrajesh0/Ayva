@@ -72,29 +72,33 @@ private class SmokePawFrames {
     }
 }
 
-/** Private offline vector rasterizer. No browser view is attached to the app's windows. */
-@Suppress("SetJavaScriptEnabled")
-@Composable
-internal fun SmokePawChestScene(
-    rarity: ChestRarity,
-    mode: Int,
-    elapsedMs: Long,
-    reduceMotion: Boolean,
-    onReady: () -> Unit,
-    onFailure: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val readyCallback by rememberUpdatedState(onReady)
-    val failureCallback by rememberUpdatedState(onFailure)
-    var engineReady by remember { mutableStateOf(false) }
-    var image by remember { mutableStateOf<ImageBitmap?>(null) }
-    val frames = remember { SmokePawFrames() }
-    val html = remember { context.assets.open("smoke_paw_chest.html").bufferedReader().use { it.readText() } }
-    val engine = remember {
-        runCatching {
-            WebView(context).apply {
+/**
+ * Process-wide offscreen canvas engine reused across dialog lifetimes.
+ * Avoids calling WebView.destroy() on composable disposal, which triggers a Chromium
+ * MemoryInfra SIGTRAP teardown crash in 16KB Trichrome WebView on API 35.
+ */
+@android.annotation.SuppressLint("StaticFieldLeak")
+private object SmokePawEngine {
+    const val STATE_IDLE = 0
+    const val STATE_LOADING = 1
+    const val STATE_READY = 2
+    const val STATE_FAILED = 3
+
+    var state by mutableStateOf(STATE_IDLE)
+        private set
+
+    private var webView: WebView? = null
+    private var resumedUsers = 0
+
+    fun obtain(context: android.content.Context): WebView? {
+        webView?.let { return it }
+        if (state == STATE_FAILED) return null
+        state = STATE_LOADING
+        val appContext = context.applicationContext
+        val created = runCatching {
+            val html = appContext.assets.open("smoke_paw_chest.html").bufferedReader().use { it.readText() }
+            WebView(appContext).apply {
+                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
                 settings.apply {
                     javaScriptEnabled = true
                     allowFileAccess = false
@@ -115,39 +119,89 @@ internal fun SmokePawChestScene(
                         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                     override fun onPageFinished(view: WebView, url: String?) {
                         view.evaluateJavascript("typeof window.snapshotChest === 'function'") { result ->
-                            if (result == "true") engineReady = true else failureCallback()
+                            state = if (result == "true") STATE_READY else STATE_FAILED
                         }
                     }
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                        if (request?.isForMainFrame == true) failureCallback()
+                        if (request?.isForMainFrame == true) state = STATE_FAILED
                     }
                 }
                 // Offscreen canvas rendering does not depend on a window, Surface or dialog elevation.
-                measure(android.view.View.MeasureSpec.makeMeasureSpec(780, android.view.View.MeasureSpec.EXACTLY),
-                    android.view.View.MeasureSpec.makeMeasureSpec(900, android.view.View.MeasureSpec.EXACTLY))
+                measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(780, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(900, android.view.View.MeasureSpec.EXACTLY)
+                )
                 layout(0, 0, 780, 900)
                 loadDataWithBaseURL("https://run.invalid/", html, "text/html", "UTF-8", null)
             }
         }.getOrNull()
+        if (created == null) {
+            state = STATE_FAILED
+            return null
+        }
+        webView = created
+        return created
     }
-    if (engine == null) {
-        LaunchedEffect(Unit) { failureCallback() }
-        return
+
+    fun onUserResumed() {
+        resumedUsers++
+        if (resumedUsers == 1) webView?.onResume()
     }
+
+    fun onUserPaused() {
+        resumedUsers = (resumedUsers - 1).coerceAtLeast(0)
+        if (resumedUsers == 0) webView?.onPause()
+    }
+}
+
+/** Private offline vector rasterizer. No browser view is attached to the app's windows. */
+@Suppress("SetJavaScriptEnabled")
+@Composable
+internal fun SmokePawChestScene(
+    rarity: ChestRarity,
+    mode: Int,
+    elapsedMs: Long,
+    reduceMotion: Boolean,
+    onReady: () -> Unit,
+    onFailure: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val readyCallback by rememberUpdatedState(onReady)
+    val failureCallback by rememberUpdatedState(onFailure)
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    val frames = remember { SmokePawFrames() }
+    val engine = remember { SmokePawEngine.obtain(context) }
+    val engineState = SmokePawEngine.state
+    val engineReady = engine != null && engineState == SmokePawEngine.STATE_READY
+
+    LaunchedEffect(engine, engineState) {
+        if (engine == null || engineState == SmokePawEngine.STATE_FAILED) {
+            failureCallback()
+        }
+    }
+    if (engine == null) return
+
     DisposableEffect(engine, lifecycle) {
+        var resumed = false
+        fun syncResume(wantResumed: Boolean) {
+            if (wantResumed == resumed) return
+            resumed = wantResumed
+            if (wantResumed) SmokePawEngine.onUserResumed() else SmokePawEngine.onUserPaused()
+        }
+        syncResume(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> engine.onResume()
-                Lifecycle.Event.ON_PAUSE -> engine.onPause()
+                Lifecycle.Event.ON_RESUME -> syncResume(true)
+                Lifecycle.Event.ON_PAUSE -> syncResume(false)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            engine.stopLoading()
-            engine.onPause()
-            engine.destroy()
+            syncResume(false)
         }
     }
     LaunchedEffect(engineReady, rarity, mode, reduceMotion, lifecycle) {
