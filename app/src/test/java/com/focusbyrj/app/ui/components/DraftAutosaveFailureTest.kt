@@ -28,6 +28,7 @@ import java.security.MessageDigest
 class DraftAutosaveFailureTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<Context>()
+    private val failureMessage = "Couldn't save your draft. Keep this editor open and try again."
 
     @Test fun typingAndDisposingKeepTheLastEncryptedDraftWhenStorageRejectsWrites() {
         val key = "typing-storage-failure"
@@ -48,7 +49,7 @@ class DraftAutosaveFailureTest {
             compose.mainClock.advanceTimeBy(300)
             compose.waitForIdle()
             compose.onNode(hasSetTextAction()).assertTextContains("/talk I was typing")
-            assertEquals("Couldn't save your draft. Keep this editor open and try again.", ShadowToast.getTextOfLatestToast())
+            compose.waitUntil(5_000) { ShadowToast.getTextOfLatestToast() == failureMessage }
             assertArrayEquals(previous, file.readBytes())
             compose.runOnIdle { visible = false }
             compose.waitForIdle()
@@ -71,11 +72,17 @@ class DraftAutosaveFailureTest {
             } }
             compose.onNode(hasSetTextAction()).performTextReplacement("Plain chat typing")
             compose.mainClock.advanceTimeBy(300); compose.waitForIdle()
+            compose.waitUntil(5_000) { ShadowToast.getTextOfLatestToast() == failureMessage }
             assertEquals("Earlier draft", store.read().getString("text"))
             blocker.deleteRecursively()
             compose.onNode(hasSetTextAction()).performTextReplacement("Latest draft after recovery")
             compose.mainClock.advanceTimeBy(300); compose.waitForIdle()
-            assertEquals("Latest draft after recovery", store.read().getString("text"))
+            compose.waitUntil(5_000) {
+                val stored = runCatching {
+                    com.focusbyrj.app.util.backup.EncryptedSnapshotFile.read(file)
+                }.getOrNull()
+                stored?.let { JSONObject(it).optString("text") } == "Latest draft after recovery"
+            }
             assertTrue(com.focusbyrj.app.util.backup.SnapshotCryptoEngine.isEncrypted(file))
         } finally { blocker.deleteRecursively() }
     }

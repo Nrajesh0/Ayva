@@ -12,16 +12,67 @@ import kotlinx.coroutines.sync.withLock
 internal object RewardDelivery {
     private val delivery = Mutex()
 
+    /** Call inside the task transaction so history/reward work survives interruption. */
+    suspend fun enqueueTaskChange(app: FocusApplication, task: Task, earnReward: Boolean = false) {
+        val dao = app.database.earnedRewardDao()
+        if (earnReward) {
+            val alreadyRewarded = task.id.toString() in app
+                .getSharedPreferences("ayva_action_receipts", android.content.Context.MODE_PRIVATE)
+                .getStringSet("rewarded_tasks", emptySet()).orEmpty()
+            val xp = when {
+                task.isPriority -> 60
+                task.type != TaskType.TASK -> 40
+                else -> 30
+            }
+            dao.insert(EarnedReward(kind = "TASK_COMPLETION", sourceId = task.id, period = "completion",
+                xp = xp, gold = xp / 2, state = if (alreadyRewarded) "APPLIED" else "PENDING"))
+        }
+        dao.insert(EarnedReward(kind = "TASK_HISTORY", sourceId = task.id, period = task.updatedAt.toString()))
+    }
+
+    suspend fun deliverTaskChanges(app: FocusApplication) {
+        try {
+            drain(app)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("RewardDelivery", "Task changes saved. History or rewards will retry.", error)
+        }
+    }
+
+    suspend fun logHabitReminder(
+        app: FocusApplication,
+        habitId: Long,
+        presentedHabit: com.focusbyrj.app.data.Habit? = null,
+    ): Pair<com.focusbyrj.app.data.Habit, com.focusbyrj.app.data.HabitLog>? =
+        MaintenanceGate.shared {
+            val habit = app.habitRepository.getHabitById(habitId) ?: return@shared null
+            if (habit.isArchived || habit.isPaused || !habit.isReminderEnabled ||
+                (presentedHabit != null && presentedHabit.createdAt != habit.createdAt)
+            ) return@shared null
+            val log = app.habitRepository.incrementHabitProgress(habitId)
+            try {
+                drain(app)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Progress is committed and the pending receipt will retry through normal delivery.
+                android.util.Log.w("RewardDelivery", "Habit progress saved. Reward delivery deferred.", error)
+            }
+            habit to log
+        }
+
     suspend fun drain(app: FocusApplication) =
         MaintenanceGate.shared {
             delivery.withLock {
                 FocusEconomyManager.ensureInitialized(app)
                 val dao = app.database.earnedRewardDao()
                 val pending = dao.pending()
-                for (reward in pending) {
+                for (reward in pending.filter { it.kind != "TASK_HISTORY" }) {
                     if (reward.kind == "ROUTINE")
                         FocusStatsManager.creditRoutineReceipt(app, reward.id, reward.endAt)
-                    FocusEconomyManager.creditReceipt(reward.id, reward.xp, reward.gold)
+                    FocusEconomyManager.creditReceipt(reward.id, reward.xp, reward.gold,
+                        taskCompletion = reward.kind == "TASK_COMPLETION")
                     dao.applied(reward.id)
                 }
                 for ((sourceId, period) in
@@ -33,6 +84,13 @@ internal object RewardDelivery {
                 }
                 FocusEconomyManager.clearReceiptMarker()
                 FocusStatsManager.clearReceiptMarkers(app)
+                for (effect in pending.filter { it.kind == "TASK_HISTORY" }) {
+                    app.database.withTransaction {
+                        CompletedTaskHistoryManager.reconcileTask(app, effect.sourceId,
+                            app.database.taskDao().getTaskById(effect.sourceId))
+                        dao.removeTaskHistoryEffect(effect.id)
+                    }
+                }
             }
         }
 

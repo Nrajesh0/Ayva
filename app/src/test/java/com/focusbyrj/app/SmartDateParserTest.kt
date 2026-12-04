@@ -11,6 +11,13 @@ import java.util.Calendar
 class SmartDateParserTest {
 
     @Test
+    fun taskPrefixesAreRemovedOnlyAtWordBoundaries() {
+        assertEquals("settings review", SmartDateParser.parse("settings review tomorrow").cleanText)
+        assertEquals("movement practice", SmartDateParser.parse("movement practice tomorrow").cleanText)
+        assertEquals("review settings", SmartDateParser.parse("task: review settings tomorrow").cleanText)
+    }
+
+    @Test
     fun testEveryMonthOn19th() {
         val result = SmartDateParser.parse("pay rent on 19 th every month")
         assertEquals("pay rent", result.cleanText)

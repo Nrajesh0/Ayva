@@ -7,11 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.focusbyrj.app.util.AptitudeManager
-import com.focusbyrj.app.util.ArithmeticDifficulty
-import com.focusbyrj.app.util.ArithmeticEngine
 import com.focusbyrj.app.util.BubbleChatManager
 import com.focusbyrj.app.util.PersistedChatMessage
-import org.json.JSONArray
+import com.focusbyrj.app.util.backup.MaintenanceGate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Calendar
 import kotlin.random.Random
@@ -146,16 +149,20 @@ class AptitudeReminderReceiver : BroadcastReceiver() {
             minHour: Int,
             maxHour: Int,
             action: String,
-            requestCode: Int
+            requestCode: Int,
+            afterDelivery: Boolean = false
         ) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val now = Calendar.getInstance()
             
+            val prefs = context.applicationContext.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
+            val deliveredToday = prefs.getString("last_prompt_$action", null) == java.time.LocalDate.now().toString()
+
             val currentHour = now.get(Calendar.HOUR_OF_DAY)
             val currentMinute = now.get(Calendar.MINUTE)
 
             // If we are currently within or before today's window, prefer scheduling for remaining slots today
-            val (chosenHour, chosenMinute, scheduleForTomorrow) = if (currentHour < maxHour) {
+            val (chosenHour, chosenMinute, scheduleForTomorrow) = if (!afterDelivery && !deliveredToday && currentHour < maxHour) {
                 val startHour = kotlin.math.max(minHour, currentHour)
                 if (startHour == currentHour) {
                     val minMin = (currentMinute + 5).coerceAtMost(59)
@@ -216,71 +223,72 @@ class AptitudeReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action != ACTION_EXACT_DRILL && action != ACTION_RANDOM_DRILL_1 && action != ACTION_RANDOM_DRILL_2) return
+        val app = context.applicationContext
         val expectedGeneration = BubbleChatManager.generation
-        
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val wakeLock = powerManager?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "FocusByRJ:AptitudeWakeLock")
-        try { wakeLock?.acquire(5000L) } catch (_: Exception) {}
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val prefs = app.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
+                val enabled = prefs.getBoolean("streak_notification_enabled", prefs.getBoolean("random_drills_notification_enabled", true))
+                if (!enabled || AptitudeManager.isVacationMode(app) ||
+                    !com.focusbyrj.app.util.AyvaAlertCategory.DRILL_PRACTICE.isEnabled(app)
+                ) return@launch
 
-        try {
-            val prefs = context.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
-            val isEnabled = prefs.getBoolean("streak_notification_enabled", prefs.getBoolean("random_drills_notification_enabled", true))
-            val isVacationMode = AptitudeManager.isVacationMode(context)
-            
-            if (!isEnabled || isVacationMode || !com.focusbyrj.app.util.AyvaAlertCategory.DRILL_PRACTICE.isEnabled(context)) return
-
-            AptitudeManager.init(context)
-            val profile = AptitudeManager.profileFlow.value
-        val streakText = if (profile.currentStreak > 0) "🔥 *${profile.currentStreak}-Day Streak Active!*\n" else ""
-
-        val titles = listOf(
-            "⚡ *Quick Mental Math Challenge!*",
-            "🧠 *Daily Aptitude Sprint Ready*",
-            "🔥 *Keep Your Focus Streak Alive!*",
-            "🎯 *60-Second Brain Workout*",
-            "💎 *Arithmetic Practice Time*"
-        )
-        val selectedTitle = titles.random()
-
-        val promptJson = JSONObject().apply {
-            put("streak", profile.currentStreak)
-            put("longestStreak", profile.longestStreak)
-            put("bonusPercent", profile.streakBonusPercent)
-            put("level", profile.level)
-            put("title", profile.title)
-            put("titleTier", profile.titleTier)
-            put("promptTitle", selectedTitle)
-        }.toString()
-
-        val headline = if (profile.currentStreak > 0) {
-            "🔥 *Don't miss out on your ${profile.currentStreak}-day streak!*"
-        } else {
-            "⚡ *Build your daily focus streak today!*"
-        }
-
-        val message = PersistedChatMessage(
-            id = "streak_prompt_${System.currentTimeMillis()}",
-            text = headline,
-            isUser = false,
-            timestamp = System.currentTimeMillis(),
-            isStreakPrompt = true,
-            streakPromptJson = promptJson
-        )
-
-        // Post directly into chat bubble and increment bubble unread badge (like morning briefings)
-        BubbleChatManager.addMessage(context, message, incrementBadge = true, expectedGeneration = expectedGeneration)
-
-        // Reschedule next occurrence
-        val exactTime = prefs.getString("streak_notification_time", "") ?: ""
-        if (action == ACTION_EXACT_DRILL && exactTime.isNotBlank() && !exactTime.equals("Random", ignoreCase = true)) {
-            scheduleExactSlot(context, exactTime)
-        } else if (action == ACTION_RANDOM_DRILL_1) {
-            scheduleRandomSlot(context, minHour = 9, maxHour = 13, action = ACTION_RANDOM_DRILL_1, requestCode = REQUEST_CODE_1)
-        } else if (action == ACTION_RANDOM_DRILL_2) {
-            scheduleRandomSlot(context, minHour = 14, maxHour = 19, action = ACTION_RANDOM_DRILL_2, requestCode = REQUEST_CODE_2)
-        }
-        } finally {
-            try { if (wakeLock != null && wakeLock.isHeld) wakeLock.release() } catch (_: Exception) {}
+                val day = java.time.LocalDate.now().toString()
+                val deliveredKey = "last_prompt_$action"
+                val messageId = "streak_prompt_${action}_$day"
+                try {
+                    withTimeoutOrNull(6_000L) {
+                        if (prefs.getString(deliveredKey, null) == day || !BubbleChatManager.awaitInitialized(app)) return@withTimeoutOrNull
+                        AptitudeManager.ensureInitialized(app)
+                        val profile = AptitudeManager.profileFlow.value
+                        val title = listOf(
+                            "⚡ *Quick Mental Math Challenge!*", "🧠 *Daily Aptitude Sprint Ready*",
+                            "🎯 *60-Second Brain Workout*", "💎 *Arithmetic Practice Time*"
+                        ).random()
+                        val message = PersistedChatMessage(
+                            id = messageId,
+                            text = if (profile.currentStreak > 0) "🔥 *Don't miss out on your ${profile.currentStreak}-day streak!*"
+                                else "🔥 *Build your daily focus streak today!*",
+                            isUser = false,
+                            timestamp = System.currentTimeMillis(),
+                            isStreakPrompt = true,
+                            streakPromptJson = JSONObject().apply {
+                                put("streak", profile.currentStreak); put("longestStreak", profile.longestStreak)
+                                put("bonusPercent", profile.streakBonusPercent); put("level", profile.level)
+                                put("title", profile.title); put("titleTier", profile.titleTier); put("promptTitle", title)
+                            }.toString()
+                        )
+                        val queued = MaintenanceGate.shared {
+                            if (expectedGeneration != BubbleChatManager.generation) return@shared false
+                            BubbleChatManager.getMessages(app).any { it.id == messageId } ||
+                                BubbleChatManager.addMessage(app, message, incrementBadge = true, expectedGeneration = expectedGeneration)
+                        }
+                        if (queued && BubbleChatManager.awaitInitialized(app)) {
+                            MaintenanceGate.shared {
+                                if (expectedGeneration == BubbleChatManager.generation) {
+                                    prefs.edit().putString(deliveredKey, day).apply()
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (expectedGeneration == BubbleChatManager.generation) when (action) {
+                        ACTION_EXACT_DRILL -> prefs.getString("streak_notification_time", "")?.takeIf {
+                            it.isNotBlank() && !it.equals("Random", ignoreCase = true)
+                        }?.let { scheduleExactSlot(app, it) }
+                        ACTION_RANDOM_DRILL_1 -> scheduleRandomSlot(app, 9, 13, action, REQUEST_CODE_1, afterDelivery = true)
+                        ACTION_RANDOM_DRILL_2 -> scheduleRandomSlot(app, 14, 19, action, REQUEST_CODE_2, afterDelivery = true)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("AptitudeReminder", "Practice reminder was deferred", error)
+            } finally {
+                pending?.finish()
+            }
         }
     }
 }

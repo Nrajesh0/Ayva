@@ -93,6 +93,13 @@
     <string name="a11y_widget_todo_layout_text_10">All</string>
     <string name="a11y_widget_todo_layout_text_11">All clear! No tasks.</string>
     <string name="a11y_widget_todo_layout_text_12">Tap + to add a task</string>
+    <string name="habit_reminder_logging">Logging…</string>
+    <string name="habit_reminder_logged">✓ Logged!</string>
+    <string name="habit_reminder_goal_reached">Goal reached today!</string>
+    <string name="habit_reminder_progress">%1$d of %2$d completed</string>
+    <string name="habit_reminder_try_again">Try again</string>
+    <string name="habit_reminder_log_failed">Progress could not be logged</string>
+
     <string name="reminder_private_title">%1$s reminder</string>
     <string name="reminder_private_body">Open %1$s to view this reminder.</string>
 </resources>

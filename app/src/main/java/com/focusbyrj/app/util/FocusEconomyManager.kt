@@ -64,8 +64,8 @@ object FocusEconomyManager {
 
     @Synchronized
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        loadProfile()
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        loadProfile(announceAchievements = false)
     }
 
     @Synchronized
@@ -74,7 +74,7 @@ object FocusEconomyManager {
     }
 
     @Synchronized
-    private fun loadProfile() {
+    private fun loadProfile(announceAchievements: Boolean = true) {
         val oldProfile = _profileFlow.value
         prefs?.let {
             val name = it.getString("user_name", "Focus Warrior") ?: "Focus Warrior"
@@ -122,9 +122,7 @@ object FocusEconomyManager {
                 bio = bio
             )
         }
-        if (oldProfile.xp > 0 || oldProfile.gold > 0 || oldProfile.lifetimeFocusMins > 0 || oldProfile.lifetimeTasksCompleted > 0) {
-            checkAchievements(oldProfile, _profileFlow.value)
-        }
+        if (announceAchievements) checkAchievements(oldProfile, _profileFlow.value)
     }
 
     private fun checkAchievements(old: UserProfile, new: UserProfile) {
@@ -161,10 +159,10 @@ object FocusEconomyManager {
         if (old.lifetimeTasksCompleted < 50 && new.lifetimeTasksCompleted >= 50) emitEvent(EconomyEvent.AchievementUnlocked("Task Master"))
         if (old.lifetimeTasksCompleted < 100 && new.lifetimeTasksCompleted >= 100) emitEvent(EconomyEvent.AchievementUnlocked("Unstoppable Finisher"))
         
-        if (old.avatarTier < 1 && new.avatarTier >= 1) emitEvent(EconomyEvent.AchievementUnlocked("Scholar"))
-        if (old.avatarTier < 2 && new.avatarTier >= 2) emitEvent(EconomyEvent.AchievementUnlocked("Knight"))
-        if (old.avatarTier < 3 && new.avatarTier >= 3) emitEvent(EconomyEvent.AchievementUnlocked("Noble"))
-        if (old.avatarTier < 4 && new.avatarTier >= 4) emitEvent(EconomyEvent.AchievementUnlocked("Emperor"))
+        if (old.avatarTier < 2 && new.avatarTier >= 2) emitEvent(EconomyEvent.AchievementUnlocked("Scholar"))
+        if (old.avatarTier < 3 && new.avatarTier >= 3) emitEvent(EconomyEvent.AchievementUnlocked("Knight"))
+        if (old.avatarTier < 4 && new.avatarTier >= 4) emitEvent(EconomyEvent.AchievementUnlocked("Noble"))
+        if (old.avatarTier < 5 && new.avatarTier >= 5) emitEvent(EconomyEvent.AchievementUnlocked("Emperor"))
     }
 
     @Synchronized
@@ -342,16 +340,19 @@ object FocusEconomyManager {
     }
 
     @Synchronized
-    internal fun creditReceipt(id: String, xp: Int, gold: Int) {
+    internal fun creditReceipt(id: String, xp: Int, gold: Int, taskCompletion: Boolean = false) {
         val p = checkNotNull(prefs) { "Rewards are not ready. Progress is saved." }
         ensureReceiptDurable(p)
         val acknowledged = p.getStringSet(RECEIPT_MARKER, emptySet()).orEmpty()
         if (id in acknowledged) return
-        val finalGold = (gold * getGoldMultiplier(calculateLevel(p.getInt("xp", 0)))).toInt()
-        val committed = p.edit().putStringSet(RECEIPT_MARKER, acknowledged + id)
+        val scaledGold = (gold * getGoldMultiplier(calculateLevel(p.getInt("xp", 0)))).toInt()
+        val finalGold = if (taskCompletion) scaledGold.coerceAtLeast(1) else scaledGold
+        val change = p.edit().putStringSet(RECEIPT_MARKER, acknowledged + id)
             .putInt("pending_xp", Math.addExact(p.getInt("pending_xp", 0), xp))
-            .putInt("pending_gold", Math.addExact(p.getInt("pending_gold", 0), finalGold)).commit()
-        if (!committed) {
+            .putInt("pending_gold", Math.addExact(p.getInt("pending_gold", 0), finalGold))
+        if (taskCompletion)
+            change.putInt("lifetime_tasks_completed", Math.addExact(p.getInt("lifetime_tasks_completed", 0), 1))
+        if (!change.commit()) {
             receiptPersistenceFailed = true
             error("Progress saved. Reward delivery will retry when storage is available.")
         }
@@ -543,7 +544,7 @@ object FocusEconomyManager {
             val pGold = p.getInt("pending_gold", 0)
             
             p.edit()
-                .putInt("current_streak", current)
+                .putInt("current_streak", if (LicenseManager.isProFlow.value) maxOf(current, PRO_STREAK_DAYS) else current)
                 .putInt("longest_streak", maxOf(oldLongest, longest))
                 .putInt("pending_gold", pGold + goldBonus)
                 .apply()
@@ -582,14 +583,16 @@ object FocusEconomyManager {
         loadProfile()
     }
     
+    internal const val PRO_STREAK_DAYS = 30
+
     @Synchronized
     fun unlockProMax() {
         prefs?.let { p ->
             p.edit()
                 .putInt("xp", maxOf(p.getInt("xp", 0), 260000))
                 .putInt("gold", maxOf(p.getInt("gold", 0), 999999))
-                .putInt("current_streak", maxOf(p.getInt("current_streak", 0), 30))
-                .putInt("longest_streak", maxOf(p.getInt("longest_streak", 0), 30))
+                .putInt("current_streak", maxOf(p.getInt("current_streak", 0), PRO_STREAK_DAYS))
+                .putInt("longest_streak", maxOf(p.getInt("longest_streak", 0), PRO_STREAK_DAYS))
                 .apply()
             loadProfile()
         }

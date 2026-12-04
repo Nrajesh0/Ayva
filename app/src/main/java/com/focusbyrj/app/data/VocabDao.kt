@@ -69,6 +69,12 @@ interface VocabDao {
     @Query("UPDATE ows SET learned_at = :timestamp WHERE id = :id")
     suspend fun setOwsLearned(id: Int, timestamp: Long)
 
+    @Query("UPDATE idioms SET learned_at = :timestamp WHERE id = :id AND (learned_at IS NULL OR (learned_at <> 1 AND learned_at < :timestamp))")
+    suspend fun recordIdiomExposure(id: Int, timestamp: Long)
+
+    @Query("UPDATE ows SET learned_at = :timestamp WHERE id = :id AND (learned_at IS NULL OR (learned_at <> 1 AND learned_at < :timestamp))")
+    suspend fun recordOwsExposure(id: Int, timestamp: Long)
+
     @Query("UPDATE idioms SET is_mastered = :mastered, learned_at = :timestamp WHERE id = :id")
     suspend fun setIdiomMastery(id: Int, mastered: Int, timestamp: Long)
 

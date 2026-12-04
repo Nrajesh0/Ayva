@@ -184,83 +184,69 @@ object HabitAlarmScheduler {
                 val isOvernight = habit.windowEndHour < habit.windowStartHour ||
                         (habit.windowEndHour == habit.windowStartHour && habit.windowEndMinute < habit.windowStartMinute)
 
-                // If daily goal is already achieved today, roll over to the next day's active window start
                 if (isGoalCompletedToday) {
-                    if (!isOvernight) {
-                        todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
-                        return todayStartCal.timeInMillis
+                    if (!isOvernight || now >= todayStartCal.timeInMillis) todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
+                    todayStartCal.timeInMillis
+                } else {
+                    // If user logged recently within today's window, anchor next interval from that completion
+                    val anchorTime = if (lastCompletedTimestamp != null && lastCompletedTimestamp in (now - intervalMs)..now) {
+                        lastCompletedTimestamp
                     } else {
-                        val tomorrowStart = Calendar.getInstance().apply {
-                            if (now >= todayStartCal.timeInMillis) {
-                                add(Calendar.DAY_OF_YEAR, 1)
-                            }
-                            set(Calendar.HOUR_OF_DAY, habit.windowStartHour.coerceIn(0, 23))
-                            set(Calendar.MINUTE, habit.windowStartMinute.coerceIn(0, 59))
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }
-                        return tomorrowStart.timeInMillis
+                        now
                     }
-                }
 
-                // If user logged recently within today's window, anchor next interval from that completion
-                val anchorTime = if (lastCompletedTimestamp != null && lastCompletedTimestamp in (now - intervalMs)..now) {
-                    lastCompletedTimestamp
-                } else {
-                    now
-                }
-
-                if (!isOvernight) {
-                    when {
-                        // Before window starts today
-                        now < todayStartCal.timeInMillis -> {
-                            todayStartCal.timeInMillis
-                        }
-                        // Inside active window
-                        now in todayStartCal.timeInMillis..todayEndCal.timeInMillis -> {
-                            val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
-                            if (nextInterval <= todayEndCal.timeInMillis) {
-                                nextInterval
-                            } else {
-                                // Next interval would exceed window end, roll over to tomorrow's window start
+                    if (!isOvernight) {
+                        when {
+                            // Before window starts today
+                            now < todayStartCal.timeInMillis -> {
+                                todayStartCal.timeInMillis
+                            }
+                            // Inside active window
+                            now in todayStartCal.timeInMillis..todayEndCal.timeInMillis -> {
+                                val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
+                                if (nextInterval <= todayEndCal.timeInMillis) {
+                                    nextInterval
+                                } else {
+                                    // Next interval would exceed window end, roll over to tomorrow's window start
+                                    todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
+                                    todayStartCal.timeInMillis
+                                }
+                            }
+                            // After window ends today
+                            else -> {
                                 todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
                                 todayStartCal.timeInMillis
                             }
                         }
-                        // After window ends today
-                        else -> {
-                            todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
-                            todayStartCal.timeInMillis
-                        }
-                    }
-                } else {
-                    // Overnight window: e.g. 22:00 to 06:00
-                    when {
-                        // Currently in the early morning portion of the window (e.g. 03:00, before 06:00)
-                        now <= todayEndCal.timeInMillis -> {
-                            val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
-                            if (nextInterval <= todayEndCal.timeInMillis) {
-                                nextInterval
-                            } else {
-                                // Exceeds morning window end, rolls to today's start at 22:00
+                    } else {
+                        // Overnight window: e.g. 22:00 to 06:00
+                        when {
+                            // Currently in the early morning portion of the window (e.g. 03:00, before 06:00)
+                            now <= todayEndCal.timeInMillis -> {
+                                val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
+                                if (nextInterval <= todayEndCal.timeInMillis) {
+                                    nextInterval
+                                } else {
+                                    // Exceeds morning window end, rolls to today's start at 22:00
+                                    todayStartCal.timeInMillis
+                                }
+                            }
+                            // Currently in daytime gap (e.g. 14:00, between 06:00 and 22:00)
+                            now < todayStartCal.timeInMillis -> {
                                 todayStartCal.timeInMillis
                             }
-                        }
-                        // Currently in daytime gap (e.g. 14:00, between 06:00 and 22:00)
-                        now < todayStartCal.timeInMillis -> {
-                            todayStartCal.timeInMillis
-                        }
-                        // Currently in evening portion of the window (e.g. 23:00, after 22:00)
-                        else -> {
-                            val tomorrowEndCal = (todayEndCal.clone() as Calendar).apply {
-                                add(Calendar.DAY_OF_YEAR, 1)
-                            }
-                            val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
-                            if (nextInterval <= tomorrowEndCal.timeInMillis) {
-                                nextInterval
-                            } else {
-                                todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
-                                todayStartCal.timeInMillis
+                            // Currently in evening portion of the window (e.g. 23:00, after 22:00)
+                            else -> {
+                                val tomorrowEndCal = (todayEndCal.clone() as Calendar).apply {
+                                    add(Calendar.DAY_OF_YEAR, 1)
+                                }
+                                val nextInterval = (anchorTime + intervalMs).coerceAtLeast(now + 60_000L)
+                                if (nextInterval <= tomorrowEndCal.timeInMillis) {
+                                    nextInterval
+                                } else {
+                                    todayStartCal.add(Calendar.DAY_OF_YEAR, 1)
+                                    todayStartCal.timeInMillis
+                                }
                             }
                         }
                     }

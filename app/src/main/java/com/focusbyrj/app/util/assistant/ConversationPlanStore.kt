@@ -7,6 +7,7 @@ import com.focusbyrj.app.data.AssistantPlanReceipt
 import com.focusbyrj.app.data.Task
 import com.focusbyrj.app.data.TaskPlanning
 import com.focusbyrj.app.util.backup.EncryptedSnapshotFile
+import com.focusbyrj.app.util.backup.MaintenanceGate
 import java.io.File
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -15,11 +16,23 @@ import org.json.JSONObject
 /** Durable workspaces are separate from the short-lived action/confirmation session. */
 internal class ConversationPlanStore(private val context: Context) {
     companion object {
-        fun clearAll(context: Context) { androidx.core.util.AtomicFile(File(context.filesDir, "ayva_plan_workspaces.enc")).delete(); SavedPlanHistory.clear(context) }
+        private val fileLock = Any()
+
+        private fun <T> writeLocked(change: () -> T): T =
+            MaintenanceGate.write { synchronized(fileLock, change) }
+
+        fun clearAll(context: Context) = writeLocked {
+            androidx.core.util.AtomicFile(File(context.filesDir, "ayva_plan_workspaces.enc")).delete()
+            SavedPlanHistory.clear(context)
+        }
     }
     private val file = File(context.filesDir, "ayva_plan_workspaces.enc")
-    private var data: JSONObject = if (file.exists()) {
-        require(file.length() <= 2_000_000) { "Plan storage is too large; your existing plans were preserved" }
+    private var data = synchronized(fileLock) { readDocument() }
+
+    private fun readDocument(): JSONObject = if (file.exists() || File(file.path + ".bak").exists()) {
+        require(maxOf(file.length(), File(file.path + ".bak").length()) <= 2_000_000) {
+            "Plan storage is too large; your existing plans were preserved"
+        }
         JSONObject(EncryptedSnapshotFile.read(file)).also { require(it.getInt("version") == 1) }
     } else JSONObject().put("version", 1).put("plans", JSONArray())
 
@@ -28,37 +41,56 @@ internal class ConversationPlanStore(private val context: Context) {
     }
     fun active(): PlanWorkspace? = all().find { it.id == data.optString("active") && !it.archived }
     fun document(): JSONObject = JSONObject(data.toString())
-    fun replaceDocument(document: JSONObject) {
+    fun replaceDocument(document: JSONObject) = writeLocked {
         validateDocument(document)
         val text = document.toString()
         require(text.toByteArray(Charsets.UTF_8).size <= 2_000_000)
         EncryptedSnapshotFile.write(file, text)
         data = JSONObject(text)
     }
-    fun put(plan: PlanWorkspace) {
+    fun put(plan: PlanWorkspace, reviewed: PlanWorkspace? = null) = writeLocked {
         plan.validate()
+        data = readDocument()
         val existing = all()
+        if (reviewed != null) checkReview(reviewed, existing)
         require(existing.size < 10 || existing.any { it.id == plan.id }) { "You have ten saved plan workspaces. Discard an unused workspace before starting another." }
         val published = PlanChangeTrail.record(existing.singleOrNull { it.id == plan.id }, plan)
         data.put("plans", JSONArray((existing.filterNot { it.id == plan.id } + published).map { it.json() })).put("active", plan.id)
         persist()
     }
-    fun putTogether(active: PlanWorkspace, additional: PlanWorkspace) {
+    fun checkReview(reviewed: PlanWorkspace) = synchronized(fileLock) {
+        data = readDocument()
+        checkReview(reviewed, all())
+    }
+
+    private fun checkReview(reviewed: PlanWorkspace, plans: List<PlanWorkspace>) {
+        val current = plans.singleOrNull { it.id == reviewed.id }
+        require(current != null && !current.archived && current.reviewProcess == reviewed.reviewProcess &&
+            current.revision == reviewed.revision &&
+            ConversationPlanCommitter.hash(current) == ConversationPlanCommitter.hash(reviewed)) {
+            "The plan changed after review. Review the current draft before applying it."
+        }
+    }
+
+    fun putTogether(active: PlanWorkspace, additional: PlanWorkspace) = writeLocked {
         active.validate(); additional.validate()
+        data = readDocument()
         val before = all()
         val observed = PlanChangeTrail.record(before.singleOrNull { it.id == active.id }, active)
         val plans = before.filterNot { it.id in setOf(active.id, additional.id) } + observed + additional
         require(plans.size <= 10) { "Discard an unused draft before splitting another plan" }
         replaceDocument(document().put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
     }
-    fun replaceAndRemove(active: PlanWorkspace, removedId: String) {
+    fun replaceAndRemove(active: PlanWorkspace, removedId: String) = writeLocked {
         active.validate()
+        data = readDocument()
         val before = all()
         val observed = PlanChangeTrail.record(before.singleOrNull { it.id == active.id }, active)
         val plans = before.filterNot { it.id == removedId || it.id == active.id } + observed
         replaceDocument(document().put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
     }
-    fun remove(id: String) {
+    fun remove(id: String) = writeLocked {
+        data = readDocument()
         data.put("plans", JSONArray(all().filterNot { it.id == id }.map { it.json() }))
         if (data.optString("active") == id) data.remove("active")
         persist()
@@ -138,7 +170,7 @@ internal object ConversationPlanCommitter {
         }
         return MessageDigest.getInstance("SHA-256").digest(j.toString().toByteArray()).joinToString("") { "%02x".format(it) }
     }
-    suspend fun commit(context: Context, plan: PlanWorkspace, now: Long, process: String): Result {
+    suspend fun commit(context: Context, plan: PlanWorkspace, now: Long, process: String, undoId: String? = null): Result = MaintenanceGate.shared {
         plan.validate()
         require(!plan.archived) { "Resume the archived plan before reviewing saved changes" }
         require(!plan.hypotheticalView) { "Return to the active draft before saving" }
@@ -147,6 +179,8 @@ internal object ConversationPlanCommitter {
         require(plan.reviewedRevision == plan.revision && plan.reviewProcess?.startsWith("$process:") == true && now - plan.reviewedAt in 0..900_000L) { "Review the current revision before applying it" }
         require((plan.reviewDeviceTimezone ?: plan.timezone) == java.util.TimeZone.getDefault().id) { "Your time zone changed. Review the plan's times before saving" }
         val app = context.applicationContext as FocusApplication
+        val store = ConversationPlanStore(context)
+        if (undoId != null) store.checkReview(plan)
         val key = "workspace:${plan.id}:${plan.revision}"
         val hash = hash(plan)
         val before = mutableListOf<Task?>()
@@ -205,9 +239,9 @@ internal object ConversationPlanCommitter {
         SavedPlanHistory.confirm(context, key)
         val rows = JSONArray(receipt.tasksJson).let { a -> (0 until a.length()).map { TaskJson.decode(a.getJSONObject(it)) } }
         val saved = plan.copy(steps = plan.steps.mapIndexed { i, step -> step.copy(taskSnapshot = TaskJson.encode(rows[i]).toString()) }, removed = emptyList(),
-            savedRevision = plan.revision, undoDrafts = emptyList(), redoDrafts = emptyList(), previousDraft = null, reviewedRevision = null, reviewedAt = 0, reviewProcess = null)
-        ConversationPlanStore(context).put(saved)
+            savedRevision = plan.revision, savedUndoId = undoId.takeIf { before.size == rows.size }, undoDrafts = emptyList(), redoDrafts = emptyList(), previousDraft = null, reviewedRevision = null, reviewedAt = 0, reviewProcess = null)
+        store.put(saved, reviewed = plan.takeIf { undoId != null })
         val pending = AssistantPlanStore.retryEffects(context) > 0
-        return Result(saved, before, rows, pending)
+        Result(saved, before, rows, pending)
     }
 }

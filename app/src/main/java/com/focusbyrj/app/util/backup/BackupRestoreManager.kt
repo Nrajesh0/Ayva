@@ -972,7 +972,8 @@ object BackupRestoreManager {
                     )
                     focusDb.habitDao().insertOrUpdateLog(log)
                 }
-                RewardArchive.restore(focusDb, rootJson.optJSONArray("earnedRewards"), cleanRestore, restoredHabitIds, restoredScheduleIds)
+                RewardArchive.restore(focusDb, rootJson.optJSONArray("earnedRewards"), cleanRestore,
+                    restoredHabitIds, restoredScheduleIds, taskIdMapping)
             }
 
             RestoreJournal.checkpoint("focus")

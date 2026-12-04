@@ -16,7 +16,9 @@ import com.focusbyrj.app.BuildConfig
 import com.focusbyrj.app.ui.components.*
 import com.focusbyrj.app.util.DevicePermission
 import com.focusbyrj.app.util.diagnostics.DiagnosticManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HelpSettingsScreen(nav: NavController, onSetup: (() -> Unit)? = null) {
@@ -51,7 +53,12 @@ fun DiagnosticsSettingsScreen(nav: NavController) {
     var recording by remember { mutableStateOf(DiagnosticManager.isRecordingEnabled()) }
     var exporting by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
-    var storage by remember { mutableStateOf(DiagnosticManager.getFormattedDiagnosticStorage(context)) }
+    var deleting by remember { mutableStateOf(false) }
+    var storage by remember { mutableStateOf<String?>(null) }
+    suspend fun refreshStorage() {
+        storage = withContext(Dispatchers.IO) { DiagnosticManager.getFormattedDiagnosticStorage(context) }
+    }
+    LaunchedEffect(context) { refreshStorage() }
     SettingsMenuPage("Diagnostics", nav) {
         SettingsMenuSectionHeader("TROUBLESHOOTING")
         SettingsMenuRow(Icons.Default.QueryStats, "Record diagnostics", Modifier.settingsSearchTarget("diagnostics.record")) {
@@ -59,22 +66,34 @@ fun DiagnosticsSettingsScreen(nav: NavController) {
         }
         Text("Diagnostic recording captures app events for troubleshooting. Export creates a shareable log bundle; it is separate from your encrypted data backup.", Modifier.padding(horizontal = 6.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SettingsMenuRow(Icons.Default.Share, "Export diagnostic logs", Modifier.settingsSearchTarget("diagnostics.export")) {
-            GrantButton(if (exporting) "Exporting…" else "Export", enabled = !exporting, onClick = { scope.launch {
+            GrantButton(if (exporting) "Exporting…" else "Export", enabled = !exporting && !deleting, onClick = { scope.launch {
                 exporting = true
                 try {
                     DiagnosticManager.createDiagnosticZip(context).fold(
                         onSuccess = { DiagnosticManager.shareDiagnosticBundle(context, it) },
                         onFailure = { Toast.makeText(context, "Could not export diagnostics: ${it.message}", Toast.LENGTH_LONG).show() })
-                    storage = DiagnosticManager.getFormattedDiagnosticStorage(context)
+                    refreshStorage()
                 } finally { exporting = false }
             } })
         }
         SettingsMenuRow(Icons.Default.Delete, "Clear diagnostic logs", Modifier.settingsSearchTarget("diagnostics.clear")) {
-            GrantButton("Clear · $storage", enabled = !exporting, onClick = { clearing = true })
+            val label = if (deleting) "Clearing…" else storage?.let { "Clear · $it" } ?: "Clear"
+            GrantButton(label, enabled = !exporting && !deleting, onClick = { clearing = true })
         }
     }
     if (clearing) AlertDialog(onDismissRequest = { clearing = false }, title = { Text("Clear diagnostic logs?") },
         text = { Text("Recorded diagnostic logs and their exported bundles will be removed. Notes, tasks, attachments and data backups are kept.") },
-        confirmButton = { TextButton(onClick = { clearing = false; DiagnosticManager.clearAllLogs(context); storage = DiagnosticManager.getFormattedDiagnosticStorage(context) }) { Text("Clear logs") } },
+        confirmButton = { TextButton(onClick = {
+            clearing = false
+            deleting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { DiagnosticManager.clearAllLogs(context) }
+                    refreshStorage()
+                } finally {
+                    deleting = false
+                }
+            }
+        }) { Text("Clear logs") } },
         dismissButton = { TextButton(onClick = { clearing = false }) { Text("Cancel") } })
 }

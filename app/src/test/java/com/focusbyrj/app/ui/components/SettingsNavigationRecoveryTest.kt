@@ -41,7 +41,9 @@ class SettingsNavigationRecoveryTest {
     private lateinit var nav: NavHostController
 
     @Before fun prepare() {
-        listOf("focus_prefs", "bubble_prefs", "focus_app_prefs").forEach { app.getSharedPreferences(it,0).edit().clear().commit() }
+        listOf("focus_prefs", "bubble_prefs", "focus_app_prefs", "runtime_permissions").forEach {
+            app.getSharedPreferences(it, 0).edit().clear().commit()
+        }
         AppThemeManager.init(app); AppThemeManager.setThemeMode(app, ThemeMode.OLED)
         FocusEconomyManager.init(app)
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -274,6 +276,9 @@ class SettingsNavigationRecoveryTest {
         compose.onNodeWithText("Notifications").assertIsDisplayed()
         compose.onNodeWithText("Alarms & reminders").assertIsDisplayed()
         compose.onNodeWithText("Notifications").performClick()
-        assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(compose.activity).nextStartedActivity.action)
+        val request = shadowOf(compose.activity).nextStartedActivity
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", request.action)
+        assertArrayEquals(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+            request.getStringArrayExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES"))
     }
 }

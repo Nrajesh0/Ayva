@@ -326,12 +326,7 @@ fun TodosScreen(
                                     relatedTasks = tasks,
                                     modifier = Modifier.animateItem(),
                                     shape = cardShape,
-                                    onToggle = {
-                                        coroutineScope.launch {
-                                            delay(350)
-                                            complete(it)
-                                        }
-                                    },
+                                    onToggle = complete,
                                     onDelete = { onRequestDelete(it) },
                                     onEdit = { editingTaskId = it.id },
                                     onToggleSubtask = { t, subtaskId ->
@@ -607,8 +602,8 @@ fun TaskItem(
         confirmValueChange = {
             if (it == SwipeToDismissBoxValue.EndToStart || it == SwipeToDismissBoxValue.StartToEnd) {
                 onDelete(task)
-                true
-            } else false
+            }
+            false
         }
     )
     
@@ -1268,7 +1263,7 @@ private fun TaskEditorDialog(
                             )
                         }
                     },
-                    enabled = !saving && (!conflict || saveCopy) && title.isNotBlank() && !workPastDeadline && planningFieldsValid
+                    enabled = !saving && (!conflict || saveCopy) && title.isNotBlank() && !workPastDeadline && (clearWorkTime || !advancedPlanning || planningFieldsValid)
                 ) {
                     Text(
                         text = if (saving) "Saving…" else if (saveCopy) "Save copy" else if (templateMode) "Save template" else "Save",

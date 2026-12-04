@@ -186,6 +186,23 @@ class DrillDurabilityTest {
         } finally { release.countDown() }
     }
 
+    @Test fun replayingABriefKeepsMissedWordsUntilTheyAreAnsweredCorrectly() = runBlocking {
+        val dao = app.vocabDatabase.vocabDao()
+        val id = requireNotNull(dao.getAllIdioms().first().id)
+        val repo = app.vocabRepository
+        repo.recordQuizResult("idiom", id, false)
+        repo.recordBriefExposure(id, null, id, null, 1000)
+        repo.markIdiomLearned(id)
+        assertEquals(1L, dao.getIdiomById(id)?.learnedAt)
+        assertTrue(dao.getMissedIdioms(Int.MAX_VALUE).any { it.id == id })
+
+        repo.recordQuizResult("idiom", id, true)
+        val mastered = dao.getIdiomById(id)!!
+        repo.recordBriefExposure(null, null, id, null, 1000)
+        assertEquals(mastered, dao.getIdiomById(id))
+        assertFalse(dao.getMissedIdioms(Int.MAX_VALUE).any { it.id == id })
+    }
+
     @Test fun failedVocabularyAnswerRemainsPendingUntilSuccessfulRetry() = runBlocking {
         val dao = app.vocabDatabase.vocabDao()
         val id = requireNotNull(dao.getAllIdioms().first().id)

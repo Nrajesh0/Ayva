@@ -33,9 +33,20 @@ abstract class FocusDatabase : RoomDatabase() {
         }
 
         internal fun seedLegacyRewards(db: SupportSQLiteDatabase) {
-            // Old logs have no reward history. Settle existing days without changing earned balances.
-            db.execSQL("INSERT INTO earned_rewards SELECT 'legacy-log-' || habitId || '-' || date, 'HABIT_LOG', habitId, date || '@' || habits.createdAt, MAX(completedCount, targetCount), 0, 0, 'APPLIED', '', 0 FROM habit_logs JOIN habits ON habits.id = habit_logs.habitId")
-            db.execSQL("INSERT INTO earned_rewards SELECT 'legacy-goal-' || habitId || '-' || date, 'HABIT_GOAL', habitId, date || '@' || habits.createdAt, 0, 0, 0, 'APPLIED', '', 0 FROM habit_logs JOIN habits ON habits.id = habit_logs.habitId")
+            // Settle prior days and the steps already taken today without crediting them again.
+            val today = java.time.LocalDate.now().toString()
+            db.execSQL(
+                "INSERT INTO earned_rewards SELECT 'legacy-log-' || habitId || '-' || date, 'HABIT_LOG', " +
+                    "habitId, date || '@' || habits.createdAt, CASE WHEN date = ? THEN completedCount ELSE MAX(completedCount, targetCount) END, " +
+                    "0, 0, 'APPLIED', '', 0 FROM habit_logs JOIN habits ON habits.id = habit_logs.habitId",
+                arrayOf(today)
+            )
+            db.execSQL(
+                "INSERT INTO earned_rewards SELECT 'legacy-goal-' || habitId || '-' || date, 'HABIT_GOAL', " +
+                    "habitId, date || '@' || habits.createdAt, 0, 0, 0, 'APPLIED', '', 0 FROM habit_logs " +
+                    "JOIN habits ON habits.id = habit_logs.habitId WHERE date <> ? OR completedCount >= CASE WHEN targetCount > 0 THEN targetCount ELSE targetPerDay END",
+                arrayOf(today)
+            )
         }
 
         val MIGRATION_15_16 = object : Migration(15, 16) {

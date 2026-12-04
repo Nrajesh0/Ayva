@@ -78,9 +78,11 @@ object AptitudeManager {
     )
     val profileFlow: StateFlow<AptitudeProfile> = _profileFlow.asStateFlow()
 
+    @Synchronized
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val bubblePrefs = context.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val bubblePrefs = app.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
         // Sync vacation mode if present in bubble_prefs
         if (bubblePrefs.contains(KEY_VACATION_MODE)) {
             val vm = bubblePrefs.getBoolean(KEY_VACATION_MODE, false)
@@ -134,6 +136,11 @@ object AptitudeManager {
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    @Synchronized
+    internal fun ensureInitialized(context: Context) {
+        if (prefs == null) init(context.applicationContext)
     }
 
     fun isVacationMode(context: Context? = null): Boolean {

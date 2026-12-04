@@ -7,6 +7,9 @@
 
 package com.focusbyrj.app.ui.screens.drill
 
+import com.focusbyrj.app.data.drill.DrillSession
+import com.focusbyrj.app.data.drill.QuestionRecord
+
 object FullscreenDrillHelper {
     /**
      * Updates combo count and max combo safely.
@@ -23,6 +26,28 @@ object FullscreenDrillHelper {
         } else {
             Pair(0, safeMax)
         }
+    }
+
+    internal fun recordAnswer(session: DrillSession, question: QuestionRecord, correct: Boolean): Boolean {
+        if (!session.attemptedIndices.add(question.questionNumber - 1)) return false
+        session.questionRecords.add(question)
+        session.total++
+        val (combo, best) = updateCombo(session.combo, session.maxCombo, correct)
+        session.combo = combo
+        session.maxCombo = best
+        if (correct) {
+            session.correct++
+            val multiplier = when {
+                combo >= 8 -> 2.0
+                combo >= 5 -> 1.5
+                combo >= 3 -> 1.25
+                else -> 1.0
+            }
+            session.xp += (40 * multiplier).toInt()
+            session.gold += (20 * multiplier).toInt()
+            if (session.isBlitz) session.blitzSecondsRemaining += 30
+        }
+        return true
     }
 
     /**

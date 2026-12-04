@@ -75,7 +75,13 @@ object WorkSessionReminders {
             val pending = alarm(context, task.id, session.id, session.start)
             if (Build.VERSION.SDK_INT >= 31 && !manager.canScheduleExactAlarms()) {
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, session.start, pending)
-            } else manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, session.start, pending)
+            } else {
+                try {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, session.start, pending)
+                } catch (_: SecurityException) {
+                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, session.start, pending)
+                }
+            }
         }
         if (sessions.isEmpty()) all.remove(key) else all.put(key, JSONArray(sessions.map { it.json() }))
         require(all.toString().toByteArray().size <= 2_000_000)

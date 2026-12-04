@@ -316,9 +316,9 @@ fun getAchievements(profile: UserProfile, stats: FocusStats, isPro: Boolean = fa
         Achievement("Dopamine Detox", "Resist 100 Apps", profile.lifetimeResists >= 100, BadgeType.RESIST, Color(0xFF009688), R.drawable.ic_achievement_dopamine_detox),
         Achievement("Zen Mind", "Resist 1,000 Apps", profile.lifetimeResists >= 1000, BadgeType.RESIST, Color(0xFF00BCD4), R.drawable.ic_achievement_zen_mind),
 
-        Achievement("Scholar", "Unlock Scholar", profile.avatarTier >= 1, BadgeType.TIER, Color(0xFF4CAF50), R.drawable.ic_achievement_scholar),
-        Achievement("Knight", "Unlock Knight", profile.avatarTier >= 2, BadgeType.TIER, Color(0xFF9C27B0), R.drawable.ic_achievement_knight),
-        Achievement("Noble", "Unlock Noble", profile.avatarTier >= 3, BadgeType.TIER, Color(0xFF2196F3), R.drawable.ic_achievement_noble),
-        Achievement("Emperor", "Unlock Emperor", profile.avatarTier >= 4, BadgeType.TIER, Color(0xFFFFD700), R.drawable.ic_achievement_emperor)
+        Achievement("Scholar", "Unlock Scholar", profile.avatarTier >= 2, BadgeType.TIER, Color(0xFF4CAF50), R.drawable.ic_achievement_scholar),
+        Achievement("Knight", "Unlock Knight", profile.avatarTier >= 3, BadgeType.TIER, Color(0xFF9C27B0), R.drawable.ic_achievement_knight),
+        Achievement("Noble", "Unlock Noble", profile.avatarTier >= 4, BadgeType.TIER, Color(0xFF2196F3), R.drawable.ic_achievement_noble),
+        Achievement("Emperor", "Unlock Emperor", profile.avatarTier >= 5, BadgeType.TIER, Color(0xFFFFD700), R.drawable.ic_achievement_emperor)
     )
 }

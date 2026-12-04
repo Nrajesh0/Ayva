@@ -106,14 +106,21 @@ class QuickAddTaskActivity : ComponentActivity() {
                         lifecycleScope.launch {
                             var inserted = false
                             try {
-                                val id = app.database.taskDao().insertTask(task)
-                                inserted = true
-                                stored()
-                                withContext(Dispatchers.IO) {
+                                val refreshFailed = com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+                                    val id = app.database.taskDao().insertTaskChecked(task)
+                                    inserted = true
                                     try {
-                                        TaskReminderHelper.scheduleReminder(applicationContext, task.copy(id = id))
-                                    } finally { TodoWidgetProvider.updateAllWidgets(applicationContext) }
+                                        TaskReminderHelper.scheduleReminder(app, task.copy(id = id))
+                                        TodoWidgetProvider.updateAllWidgets(app)
+                                        false
+                                    } catch (_: RuntimeException) {
+                                        true
+                                    }
                                 }
+                                stored()
+                                if (refreshFailed) android.widget.Toast.makeText(
+                                    this@QuickAddTaskActivity, "Task saved. Reminder or widget refresh failed.", android.widget.Toast.LENGTH_LONG
+                                ).show()
                                 finish()
                             } catch (error: Exception) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error

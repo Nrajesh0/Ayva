@@ -19,7 +19,6 @@ import com.focusbyrj.app.data.HabitType
 import com.focusbyrj.app.util.HabitAlarmScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class HabitActionReceiver : BroadcastReceiver() {
@@ -30,6 +29,7 @@ class HabitActionReceiver : BroadcastReceiver() {
         const val ACTION_DISMISS_HABIT = "com.focusbyrj.app.ACTION_DISMISS_HABIT"
 
         const val EXTRA_HABIT_ID = "extra_habit_id"
+        private val loggingHabits = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -40,6 +40,8 @@ class HabitActionReceiver : BroadcastReceiver() {
         }
         val habitId = intent.getLongExtra(EXTRA_HABIT_ID, -1L)
         if (habitId == -1L) return
+        val isLogging = intent.action == ACTION_INCREMENT_HABIT
+        if (isLogging && !loggingHabits.add(habitId)) return
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
@@ -54,40 +56,21 @@ class HabitActionReceiver : BroadcastReceiver() {
 
                 when (intent.action) {
                     ACTION_INCREMENT_HABIT -> {
-                        val habit = app.habitRepository.getHabitById(habitId) ?: return@launch
-                        if (habit.isArchived || habit.isPaused || !habit.isReminderEnabled) {
+                        val saved = com.focusbyrj.app.util.RewardDelivery.logHabitReminder(app, habitId)
+                        if (saved == null) {
                             HabitAlarmScheduler.cancelHabitReminder(appContext, habitId)
                             com.focusbyrj.app.util.HabitNotifications.cancel(notificationManager, habitId)
                             cleanUpHabitSummary(notificationManager)
                             return@launch
                         }
-
-                        val updatedLog = app.habitRepository.incrementHabitProgress(habitId)
-
+                        val (habit, updatedLog) = saved
                         val completed = updatedLog.completedCount
-                        val target = habit.targetPerDay
+                        val target = updatedLog.targetCount.takeIf { it > 0 } ?: habit.targetPerDay
                         val isGoalMet = completed >= target
-                        val isMilestoneReached = completed == target
-
-                        // Reward with economy EXP & Gold (guard against over-target infinite farming)
-                        val xpReward = when {
-                            completed > target -> 0
-                            isMilestoneReached -> 25
-                            else -> 10
-                        }
-                        val goldReward = when {
-                            completed > target -> 0
-                            isMilestoneReached -> 15
-                            else -> 5
-                        }
-                        if (xpReward > 0 || goldReward > 0) {
-                            com.focusbyrj.app.util.FocusEconomyManager.addRewards(xpReward, goldReward)
-                        }
-
                         val feedbackTitle = if (isGoalMet) {
-                            "${habit.iconEmoji} Daily Goal Achieved! 🎉 (+${xpReward} XP)"
+                            "${habit.iconEmoji} Daily goal achieved"
                         } else {
-                            "${habit.iconEmoji} Progress Logged! (+${xpReward} XP)"
+                            "${habit.iconEmoji} Progress logged"
                         }
 
                         val feedbackText = if (habit.type == HabitType.INTERVAL_WINDOW) {
@@ -140,10 +123,16 @@ class HabitActionReceiver : BroadcastReceiver() {
                         cleanUpHabitSummary(notificationManager)
                     }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("HabitActionReceiver", "Habit action failed", error)
+                if (intent.action == ACTION_INCREMENT_HABIT) kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(appContext, "Could not log habit progress. Check the habit and try again.", android.widget.Toast.LENGTH_SHORT).show()
+                }
             } finally {
-                pendingResult.finish()
+                if (isLogging) loggingHabits.remove(habitId)
+                pendingResult?.finish()
             }
         }
     }

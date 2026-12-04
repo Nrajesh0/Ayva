@@ -16,9 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
-import java.util.Collections
-
-private val processedVocabCardIds = Collections.synchronizedSet(mutableSetOf<String>())
 
 @Composable
 fun VocabBriefContent(
@@ -26,6 +23,7 @@ fun VocabBriefContent(
     fontSizeSp: Float,
     isLearnMoreSession: Boolean,
     messageId: String? = null,
+    exposureTime: Long,
     onLearnMoreClick: () -> Unit,
     onQuizClick: () -> Unit
 ) {
@@ -54,31 +52,20 @@ fun VocabBriefContent(
         }
     }
 
-    // Confirm words learned and cycle revision items when the user actually views this card
-    // Guarded to only execute once per card instance so scrolling chat list does not bump spaced repetition repeatedly
-    LaunchedEffect(vocabJson, messageId) {
-        val cardKey = messageId ?: vocabJson.hashCode().toString()
-        if (processedVocabCardIds.size > 200) {
-            processedVocabCardIds.clear()
-        }
-        if (!processedVocabCardIds.add(cardKey)) {
-            return@LaunchedEffect
-        }
-
-        val idiomId = idiomObj?.optInt("id", -1)?.takeIf { it > 0 }
-        val owsId = owsObj?.optInt("id", -1)?.takeIf { it > 0 }
-        val revIdiomId = revIdiomObj?.optInt("id", -1)?.takeIf { it > 0 }
-        val revOwsId = revOwsObj?.optInt("id", -1)?.takeIf { it > 0 }
-
-        if (idiomId != null || owsId != null || revIdiomId != null || revOwsId != null) {
-            val app = context.applicationContext as? com.focusbyrj.app.FocusApplication
-            app?.vocabRepository?.let { repo ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    if (idiomId != null) repo.markIdiomLearned(idiomId)
-                    if (owsId != null) repo.markOwsLearned(owsId)
-                    repo.touchRevision(revIdiomId, revOwsId)
-                }
-            }
+    LaunchedEffect(vocabJson, messageId, exposureTime) {
+        val app = context.applicationContext as? com.focusbyrj.app.FocusApplication ?: return@LaunchedEffect
+        try {
+            app.vocabRepository.recordBriefExposure(
+                idiomId = idiomObj?.optInt("id")?.takeIf { it > 0 },
+                owsId = owsObj?.optInt("id")?.takeIf { it > 0 },
+                revIdiomId = revIdiomObj?.optInt("id")?.takeIf { it > 0 },
+                revOwsId = revOwsObj?.optInt("id")?.takeIf { it > 0 },
+                shownAt = exposureTime,
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("VocabBrief", "Brief progress could not be recorded", error)
         }
     }
 

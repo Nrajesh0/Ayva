@@ -17,6 +17,7 @@ internal fun <T> rememberSetting(prefs: SharedPreferences, key: String, default:
     fun read(): T = when (default) {
         is Boolean -> prefs.getBoolean(key, default)
         is Int -> prefs.getInt(key, default)
+        is Long -> prefs.getLong(key, default)
         is String -> prefs.getString(key, default) ?: default
         else -> error("Unsupported preference")
     } as T

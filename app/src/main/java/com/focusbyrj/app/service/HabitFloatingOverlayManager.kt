@@ -42,6 +42,7 @@ import android.widget.TextView
 import com.airbnb.lottie.LottieAnimationView
 import com.airbnb.lottie.LottieDrawable
 import com.focusbyrj.app.FocusApplication
+import com.focusbyrj.app.R
 import com.focusbyrj.app.MainActivity
 import com.focusbyrj.app.data.Habit
 import com.focusbyrj.app.util.HabitAlarmScheduler
@@ -666,6 +667,8 @@ object HabitFloatingOverlayManager {
 
         // --- BUTTON ACTIONS ---
         primaryBtn.setOnClickListener {
+            primaryBtn.isEnabled = false
+            snoozeBtn.isEnabled = false
             autoDismissRunnable?.let { handler.removeCallbacks(it) }
             pulseAnimator?.cancel()
 
@@ -680,60 +683,43 @@ object HabitFloatingOverlayManager {
                 }
             } catch (_: Exception) {}
 
-            val newCount = completedCount + 1
-            progressBar.progress = newCount
-            primaryBtnText.text = "✓ Logged!"
-            subtitleView.text = if (newCount >= targetCount) "Goal reached today! 🔥" else "$newCount of $targetCount completed"
-            subtitleView.setTextColor(Color.parseColor("#4ADE80"))
-            quoteView.text = if (newCount >= targetCount) "✓ “Goal completed today! Solid work.”" else "✓ “Logged! Keep the momentum.”"
-            quoteView.setTextColor(Color.parseColor("#86EFAC"))
-
-            // Button micro-pulse feedback
-            primaryBtn.animate()
-                .scaleX(1.04f)
-                .scaleY(1.04f)
-                .setDuration(100L)
-                .withEndAction {
-                    primaryBtn.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
-                }
-                .start()
-
-            // Update Database in background
+            primaryBtnText.setText(R.string.habit_reminder_logging)
             val app = context.applicationContext as? FocusApplication
-            if (app != null) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        val updatedLog = app.habitRepository.incrementHabitProgress(habit.id)
-                        val isGoalMet = updatedLog.completedCount >= habit.targetPerDay
-                        val isMilestoneReached = updatedLog.completedCount == habit.targetPerDay
-                        val xpReward = when {
-                            updatedLog.completedCount > habit.targetPerDay -> 0
-                            isMilestoneReached -> 35
-                            else -> 15
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val (current, log) = app?.let {
+                        com.focusbyrj.app.util.RewardDelivery.logHabitReminder(it, habit.id, habit)
+                    } ?: error("Habit reminder is no longer active")
+                    val target = log.targetCount.takeIf { it > 0 } ?: current.targetPerDay
+                    val complete = log.completedCount >= target
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (currentPresentationId == ownerPresentationId) {
+                            progressBar.progress = log.completedCount
+                            primaryBtnText.setText(R.string.habit_reminder_logged)
+                            subtitleView.text = if (complete) context.getString(R.string.habit_reminder_goal_reached)
+                                else context.getString(R.string.habit_reminder_progress, log.completedCount, target)
+                            handler.postDelayed({
+                                if (currentPresentationId == ownerPresentationId) dismissOverlay()
+                            }, 220L)
                         }
-                        val goldReward = when {
-                            updatedLog.completedCount > habit.targetPerDay -> 0
-                            isMilestoneReached -> 20
-                            else -> 5
+                    }
+                    runCatching {
+                        HabitAlarmScheduler.scheduleHabitReminder(context, current, log.lastCompletedTimestamp, complete)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("HabitOverlay", "Could not log habit progress", error)
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (currentPresentationId == ownerPresentationId) {
+                            primaryBtnText.setText(R.string.habit_reminder_try_again)
+                            subtitleView.setText(R.string.habit_reminder_log_failed)
+                            primaryBtn.isEnabled = true
+                            snoozeBtn.isEnabled = true
                         }
-                        if (xpReward > 0 || goldReward > 0) {
-                            com.focusbyrj.app.util.FocusEconomyManager.addRewards(xpReward, goldReward)
-                        }
-                        HabitAlarmScheduler.scheduleHabitReminder(
-                            context,
-                            habit,
-                            updatedLog.lastCompletedTimestamp,
-                            isGoalCompletedToday = isGoalMet
-                        )
-                    } catch (e: Exception) {
-                        e.printStackTrace()
                     }
                 }
             }
-
-            handler.postDelayed({
-                if (currentPresentationId == ownerPresentationId) dismissOverlay()
-            }, 220L)
         }
 
         snoozeBtn.setOnClickListener {

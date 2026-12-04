@@ -122,7 +122,6 @@ object FocusSessionManager {
             }
         }
         finish(context)
-        remainingState.value = initialState.value
     }
 
     @Synchronized fun restore(context: Context) {
@@ -132,6 +131,7 @@ object FocusSessionManager {
 
     private fun finish(context: Context) {
         context.getSharedPreferences("focus_prefs", Context.MODE_PRIVATE).edit().putBoolean("isSessionActive", false).remove("focus_task_id").apply()
+        remainingState.value = initialState.value
         activeState.value = false
         (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(endIntent(context))
     }

@@ -116,10 +116,13 @@ fun AccountScreen(
         if (nodeId.length > 8) "${nodeId.take(6)}...${nodeId.takeLast(4)}" else nodeId
     }
 
+    val hasProStreak by com.focusbyrj.app.util.LicenseManager.isProFlow.collectAsState()
+    val focusStreak = if (hasProStreak) maxOf(stats.currentStreak, FocusEconomyManager.PRO_STREAK_DAYS) else stats.currentStreak
+
     // Effective streak calculations
     val (activeStreak, longestStreak) = when (streakSource) {
         StreakSource.DRILL -> drillProfile.currentStreak to drillProfile.longestStreak
-        StreakSource.FOCUS -> stats.currentStreak to maxOf(stats.longestStreak, profile.longestStreak)
+        StreakSource.FOCUS -> focusStreak to maxOf(stats.longestStreak, profile.longestStreak, focusStreak)
     }
 
     // Real level & gold

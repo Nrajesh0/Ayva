@@ -111,9 +111,11 @@ class TaskSaveFlowUiTest {
     @Test
     fun failedSaveRetainsEditableForm() {
         val real = db.taskDao()
+        val attempts = AtomicInteger()
         val dao =
             object : TaskDao by real {
                 override suspend fun insertTaskChecked(task: Task): Long {
+                    attempts.incrementAndGet()
                     throw android.database.sqlite.SQLiteFullException("Storage is full")
                 }
             }
@@ -122,7 +124,10 @@ class TaskSaveFlowUiTest {
         compose.setContent { MaterialTheme { TodosScreen(vm, initialOpenAdd = true) } }
         compose.onNodeWithText("Title").performTextInput("Retain after failure")
         compose.onNodeWithText("Save", substring = false).performClick()
-        compose.waitUntil { !vm.saving.value }
+        compose.waitUntil(10_000) {
+            val saveButton = compose.onAllNodesWithText("Save", substring = false).fetchSemanticsNodes()
+            attempts.get() == 1 && !vm.saving.value && saveButton.isNotEmpty()
+        }
         compose.onNodeWithText("Retain after failure").assertIsDisplayed()
         compose.onNodeWithText("Save", substring = false).assertIsEnabled()
         assertEquals(0, runBlocking { real.getAllTasksList().size })

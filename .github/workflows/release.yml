@@ -83,13 +83,21 @@ jobs:
           validate-wrappers: true
 
       - name: Decode Keystore File
+        id: release_signing
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          PUBLISH_RELEASE: ${{ steps.publication.outputs.publish }}
         run: |
           if [ -n "$SIGNING_KEY" ]; then
-            echo "$SIGNING_KEY" | base64 --decode > keystore.jks
+            umask 077
+            printf '%s' "$SIGNING_KEY" | base64 --decode > keystore.jks
+            test -s keystore.jks
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH_RELEASE" = true ]; then
+            echo "::error::SIGNING_KEY is required to publish a release."
+            exit 1
           else
-            echo "SIGNING_KEY secret is not set."
+            echo "Building an unsigned APK for validation only."
           fi
 
       - name: Check source security contracts
@@ -127,7 +135,17 @@ jobs:
       - name: Validate and prepare single universal APK
         run: python3 tools/package_release_apks.py
 
+      - name: Verify release APK signature
+        if: steps.release_signing.outputs.configured == 'true'
+        run: |
+          apksigner="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          if [ ! -x "$apksigner" ]; then
+            sdkmanager 'build-tools;34.0.0'
+          fi
+          "$apksigner" verify --verbose build/release-apks/*.apk
+
       - name: Upload APK as Workflow Artifact
+        if: steps.release_signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: focus-by-rj-v${{ env.VERSION_NAME }}-apk

@@ -104,22 +104,7 @@ class FocusBlockerService : Service() {
         }
     }
 
-    private val packageReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action
-            if (action == Intent.ACTION_PACKAGE_REMOVED || action == Intent.ACTION_PACKAGE_FULLY_REMOVED) {
-                val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
-                if (!isReplacing) {
-                    val packageName = intent.data?.schemeSpecificPart
-                    if (!packageName.isNullOrBlank()) {
-                        scope.launch {
-                            (application as? com.focusbyrj.app.FocusApplication)?.repository?.removePackageFromAll(packageName)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    private val packageReceiver = PackageChangeReceiver()
 
     override fun onCreate() {
         super.onCreate()

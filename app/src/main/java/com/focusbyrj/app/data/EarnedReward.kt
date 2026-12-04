@@ -36,6 +36,9 @@ interface EarnedRewardDao {
     @Query("UPDATE earned_rewards SET state = 'APPLIED' WHERE id = :id AND state = 'PENDING'")
     suspend fun applied(id: String)
 
+    @Query("DELETE FROM earned_rewards WHERE id = :id AND kind = 'TASK_HISTORY'")
+    suspend fun removeTaskHistoryEffect(id: String)
+
     @Query("SELECT * FROM earned_rewards WHERE kind = 'ROUTINE' AND state = 'RUNNING'")
     suspend fun running(): List<EarnedReward>
 

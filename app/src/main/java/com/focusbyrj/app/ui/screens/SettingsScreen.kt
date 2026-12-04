@@ -454,6 +454,7 @@ fun SettingsScreen(navController: NavController, category: SettingsCategory = Se
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 36.dp)
             ) {

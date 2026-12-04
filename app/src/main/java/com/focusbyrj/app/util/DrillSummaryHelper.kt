@@ -85,11 +85,7 @@ object DrillSummaryHelper {
         }
         val profileNow = AptitudeManager.profileFlow.value
 
-        val elapsedSeconds = if (session.isBlitz) {
-            (60 - session.blitzSecondsRemaining).coerceIn(1, 60)
-        } else {
-            ((System.currentTimeMillis() - session.startTime) / 1000).toInt().coerceAtLeast(1)
-        }
+        val elapsedSeconds = ((System.currentTimeMillis() - session.startTime) / 1000).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
         val mins = elapsedSeconds / 60
         val secs = elapsedSeconds % 60
         val timeFormatted = "$mins:${secs.toString().padStart(2, '0')}"

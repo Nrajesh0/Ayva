@@ -306,6 +306,7 @@ object OfflineAssistant {
             val datedText = AssistantTaskLanguage.normalize(raw)
             val correction = Regex("(?i)^(?:actually|instead|not |make (?:it|that)|change (?:it|that)|move |reschedule )").containsMatchIn(datedText)
             val explicitOwner = AssistantFeatureLanguage.isRequest(datedText) || AssistantPlanning.isDirectRequest(datedText) ||
+                AssistantAppControl.isExplicitCommand(datedText) ||
                 Regex("(?i)^(?:remind me|set|change|edit|update|start|stop|focus|enable|disable|block|unblock|restrict|log|complete|delete|rename|archive|restore|pause|resume|unpause|show|list)\\b").containsMatchIn(datedText) ||
                 Regex("(?i)^(?:create|add|new) (?:a )?(?:habit|routine)\\b").containsMatchIn(datedText)
             // "for 20 minutes" is a duration, not a 20:00 appointment.
@@ -512,7 +513,10 @@ object OfflineAssistant {
         if (state.expected == "habit_title" && !isNewIntent(lower)) return propose(context, app, state, listOf(AssistantAction.CreateHabit(text)), "Create habit **$text** with a target of once a day?")
         if (state.expected == "setting_value" && state.pending.singleOrNull() is AssistantAction.SetPreference && !isNewIntent(lower)) {
             val old = state.pending.single() as AssistantAction.SetPreference
-            val spec = AssistantPreferences.specs.first { it.key == old.key }
+            val spec = AssistantPreferences.specs.firstOrNull { it.key == old.key } ?: run {
+                state.clearPending()
+                return reply("That setting has changed. Ask for the setting again.")
+            }
             val value = AssistantPreferences.extractValue(spec, text)
                 ?: return reply("${spec.title}: ${settingHint(spec)}")
             return propose(context, app, state, listOf(old.copy(value = value)), "Set ${spec.title} to **$value ${spec.unit.takeUnless { it == "clock" }.orEmpty()}**?")
@@ -543,10 +547,16 @@ object OfflineAssistant {
                 state.clearPending()
                 return reply("No date changes remain in that preview. Your saved tasks are unchanged.")
             }
-            val preview = revision.actions.filterIsInstance<AssistantAction.EditTasks>().joinToString("\n") { edit ->
-                "• **${tasks.first { it.id == edit.ids.single() }.title}** — ${SmartDateParser.formatDueDate(edit.value.toLong())}"
-            }
-            state.focusTasks(revision.actions.filterIsInstance<AssistantAction.EditTasks>().flatMap { it.ids })
+            val edits = revision.actions.filterIsInstance<AssistantAction.EditTasks>()
+            val tasksById = tasks.associateBy { it.id }
+            val preview = edits.map { edit ->
+                val task = tasksById[edit.ids.single()] ?: run {
+                    state.clearPending()
+                    return reply("That task is unavailable. Ask for the date change again.")
+                }
+                "• **${task.title}** — ${SmartDateParser.formatDueDate(edit.value.toLong())}"
+            }.joinToString("\n")
+            state.focusTasks(edits.flatMap { it.ids })
             return propose(context, app, state, revision.actions, "Updated preview—apply these date changes?\n$preview")
         }
 
@@ -554,13 +564,16 @@ object OfflineAssistant {
         // an unrelated action that is no longer the topic of the conversation.
         val pendingSetting = state.pending.singleOrNull() as? AssistantAction.SetPreference
         if (state.expected == "confirm" && pendingSetting != null && Regex("(?i)^(?:actually|instead|make it|change it to)\\s+").containsMatchIn(text)) {
-            val spec = AssistantPreferences.specs.first { it.key == pendingSetting.key }
+            val spec = AssistantPreferences.specs.firstOrNull { it.key == pendingSetting.key } ?: run {
+                state.clearPending()
+                return reply("That setting has changed. Ask for the setting again.")
+            }
             val value = AssistantPreferences.extractValue(spec, text)
             if (value == null) {
                 state.clearPending(); state.expected = "setting_value"; state.pending = listOf(pendingSetting.copy(value = ""))
                 return reply("${spec.title}: ${settingHint(spec)}")
             }
-            return propose(context, app, state, listOf(pendingSetting.copy(value = value)), "Set ${spec.title} to $value ${spec.unit}?")
+            return propose(context, app, state, listOf(pendingSetting.copy(value = value)), "Set ${spec.title} to ${AssistantPreferences.display(spec, value)}?")
         }
         // Any answer consumed by its live slot has returned above. Preserve an
         // unfinished question even when the interruption is a noun/status query.
@@ -1234,23 +1247,24 @@ object OfflineAssistant {
         return AssistantPresentation.attach(result, itemReference(context, state), AssistantPresentation.taskReceipt(state.undo, partialFailure))
     }
 
-    private suspend fun undo(context: Context, state: AssistantSession, id: String?): AyvaTalkEngine.TalkResponse {
-        if (id == null || id != state.undoId || state.undo.isEmpty()) return reply("There's no recent action available to undo.")
-        val record = state.undo.singleOrNull()?.takeIf { it.optString("kind") == "task" }
-        val restored = record?.let { it.optJSONObject("before") ?: it.optJSONObject("after") }?.let(TaskJson::decode)
-        val planStore = runCatching { ConversationPlanStore(context) }.getOrNull()
-        val owner = planStore?.all()?.singleOrNull { it.savedUndoId == id }
-        if (owner != null && SavedPlanHistory.canUndo(context, owner.id)) {
-            val message = SavedPlanHistory.move(context, owner.id, redo = false)
+    private suspend fun undo(context: Context, state: AssistantSession, id: String?): AyvaTalkEngine.TalkResponse =
+        com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+            if (id == null || id != state.undoId || state.undo.isEmpty()) return@shared reply("There's no recent action available to undo.")
+            val record = state.undo.singleOrNull()?.takeIf { it.optString("kind") == "task" }
+            val restored = record?.let { it.optJSONObject("before") ?: it.optJSONObject("after") }?.let(TaskJson::decode)
+            val planStore = runCatching { ConversationPlanStore(context) }.getOrNull()
+            val owner = planStore?.all()?.singleOrNull { it.savedUndoId == id }
+            if (owner != null && SavedPlanHistory.canUndo(context, owner.id)) {
+                val message = SavedPlanHistory.move(context, owner.id, redo = false)
+                state.undo = emptyList(); state.undoId = null; state.clearPending()
+                return@shared reply(message)
+            }
+            val text = AssistantActionExecutor.undo(context, state.undo)
+            planStore?.reconcileUndo(id, state.undo)
+            if (state.undo.any { it.optString("kind") == "app_rules" }) state.featureState?.remove("appSelection")
             state.undo = emptyList(); state.undoId = null; state.clearPending()
-            return reply(message)
+            AssistantPresentation.attach(reply(text), restored?.let { AssistantItemReference("task", it.id, it.title, "Restored · ${AssistantPresentation.due(it.dueDate)}") })
         }
-        val text = AssistantActionExecutor.undo(context, state.undo)
-        planStore?.reconcileUndo(id, state.undo)
-        if (state.undo.any { it.optString("kind") == "app_rules" }) state.featureState?.remove("appSelection")
-        state.undo = emptyList(); state.undoId = null; state.clearPending()
-        return AssistantPresentation.attach(reply(text), restored?.let { AssistantItemReference("task", it.id, it.title, "Restored · ${AssistantPresentation.due(it.dueDate)}") })
-    }
 
     private suspend fun internalCommand(command: String, context: Context, app: FocusApplication, state: AssistantSession): AyvaTalkEngine.TalkResponse {
         if (command.startsWith("experience ")) return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {

@@ -355,7 +355,11 @@ fun DeepWorkCard(
 ) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var showDialog by remember { mutableStateOf(false) }
-    var sliderValue by remember { mutableStateOf((timeRemaining / 60).toFloat()) }
+    var selectedMinutes by remember { mutableStateOf(25) }
+    fun openDurationPicker() {
+        selectedMinutes = (timeRemaining / 60).coerceIn(1, 240).toInt()
+        showDialog = true
+    }
 
     if (showDialog) {
         AlertDialog(
@@ -372,7 +376,7 @@ fun DeepWorkCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         IconButton(
-                            onClick = { if (sliderValue > 5f) sliderValue -= 5f },
+                            onClick = { selectedMinutes = (selectedMinutes - 5).coerceAtLeast(1) },
                             modifier = Modifier
                                 .size(36.dp)
                                 .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
@@ -382,7 +386,7 @@ fun DeepWorkCard(
                         
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = "${sliderValue.toInt()}",
+                                text = "${selectedMinutes}",
                                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -396,7 +400,7 @@ fun DeepWorkCard(
                         }
 
                         IconButton(
-                            onClick = { if (sliderValue < 120f) sliderValue += 5f },
+                            onClick = { selectedMinutes = (selectedMinutes + 5).coerceAtMost(240) },
                             modifier = Modifier
                                 .size(36.dp)
                                 .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
@@ -408,7 +412,7 @@ fun DeepWorkCard(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onSetTime(sliderValue.toInt())
+                    onSetTime(selectedMinutes)
                     showDialog = false
                 }) { Text("Save", color = MaterialTheme.colorScheme.primary) }
             },
@@ -475,7 +479,7 @@ fun DeepWorkCard(
                 }
 
                 Surface(
-                    onClick = { showDialog = true },
+                    onClick = ::openDurationPicker,
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(20.dp)
@@ -494,7 +498,7 @@ fun DeepWorkCard(
             // Duration: Big number + min
             Row(
                 verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.clickable { showDialog = true }
+                modifier = Modifier.clickable(onClick = ::openDurationPicker)
             ) {
                 Text(
                     text = "${timeRemaining / 60}",

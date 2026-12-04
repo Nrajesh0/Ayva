@@ -26,11 +26,9 @@ import com.focusbyrj.app.service.FocusDeviceAdminReceiver
 import com.focusbyrj.app.util.PermissionUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,7 +82,7 @@ object DiagnosticManager {
         }
     }
 
-    fun clearAllLogs(context: Context) {
+    fun clearAllLogs(context: Context) = AppLogger.clearLogs {
         val dir = getLogsDirectory(context)
         dir.listFiles()?.forEach { it.delete() }
 
@@ -92,7 +90,6 @@ object DiagnosticManager {
         exportDir.listFiles { _, name -> name.startsWith("FocusByRJ_Diagnostics_") && name.endsWith(".zip") }?.forEach {
             it.delete()
         }
-        AppLogger.i("DiagnosticManager", "All stored diagnostic logs and bundles cleared.")
     }
 
     /**
@@ -200,25 +197,18 @@ object DiagnosticManager {
     fun captureLogcat(): String {
         return try {
             val myPid = Process.myPid().toString()
-            val process = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "time", "*:V"))
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val lines = mutableListOf<String>()
-
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val l = line ?: break
-                if (l.contains(myPid) || l.contains("FocusByRj", ignoreCase = true) || l.contains("Ayva", ignoreCase = true)) {
-                    lines.add(AppLogger.sanitize(l))
+            val process = ProcessBuilder("logcat", "-d", "--pid=$myPid", "-v", "time", "-t", "1500").start()
+            val lines = try {
+                process.inputStream.bufferedReader().useLines { entries ->
+                    entries.map(AppLogger::sanitize).joinToString("\n")
                 }
+            } finally {
+                process.destroy()
             }
-            reader.close()
-            process.destroy()
-
-            val tailLines = lines.takeLast(1500)
-            if (tailLines.isEmpty()) {
+            if (lines.isBlank()) {
                 "(No recent process logcat entries captured)"
             } else {
-                tailLines.joinToString("\n")
+                lines
             }
         } catch (t: Throwable) {
             "Failed capturing logcat: ${t.message}"
@@ -256,7 +246,7 @@ object DiagnosticManager {
                 val prevLog = File(getLogsDirectory(context), "app_events_prev.log")
                 val currLog = File(getLogsDirectory(context), "app_events_current.log")
 
-                if (prevLog.exists() || currLog.exists()) {
+                if (prevLog.length() > 0 || currLog.length() > 0) {
                     zos.putNextEntry(ZipEntry("app_events.log"))
                     if (prevLog.exists()) {
                         FileInputStream(prevLog).use { it.copyTo(zos) }
@@ -266,7 +256,7 @@ object DiagnosticManager {
                     }
                     zos.closeEntry()
                 } else {
-                    // Include in-memory ring buffer if disk logging was just enabled
+                    // Include the memory trail whenever there are no recorded disk entries.
                     val memoryTrail = AppLogger.getRecentLogsSnapshot().joinToString("\n")
                     addTextEntryToZip(zos, "app_events.log", if (memoryTrail.isNotBlank()) memoryTrail else "(No persistent log files recorded yet)")
                 }

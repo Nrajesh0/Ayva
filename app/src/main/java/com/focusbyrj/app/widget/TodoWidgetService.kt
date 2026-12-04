@@ -88,7 +88,7 @@ class TodoWidgetRemoteViewsFactory(
                 }
                 2 -> uncompleted
                 else -> uncompleted
-            }
+            }.sortedWith(compareBy<Task> { it.dueDate == null }.thenBy { it.dueDate })
         } catch (e: Exception) {
             e.printStackTrace()
             tasksList = emptyList()

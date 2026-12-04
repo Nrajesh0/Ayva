@@ -266,7 +266,8 @@ fun DuolingoMysteryChestDialog(
     fun open() {
         if (reward != null || busy || delivered) return
         val granted = try { DailyQuestManager.openMysteryChest(initialRarity) }
-        catch (_: android.database.sqlite.SQLiteException) {
+        catch (failure: RuntimeException) {
+            if (failure !is IllegalStateException && failure !is android.database.sqlite.SQLiteException) throw failure
             error = "Data maintenance is running. Please try again in a moment."
             return
         }

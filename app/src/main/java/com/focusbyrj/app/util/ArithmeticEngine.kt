@@ -335,7 +335,7 @@ object ArithmeticEngine {
                 val part1Answer = (base / fraction.den) * fraction.num
                 val addition = Random.nextInt(5, 30) * 10
                 val isAddition = Random.nextBoolean()
-                val finalAnswer = (if (isAddition) part1Answer + addition else Math.abs(part1Answer - addition)).toDouble()
+                val finalAnswer = (if (isAddition) part1Answer + addition else part1Answer - addition).toDouble()
                 val opStr = if (isAddition) "+" else "-"
 
                 buildQuestion(

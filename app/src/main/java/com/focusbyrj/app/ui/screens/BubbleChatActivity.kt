@@ -134,6 +134,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal class ChatDrillViewModel : androidx.lifecycle.ViewModel() {
+    var session by mutableStateOf<DrillSession?>(null)
+    private var writer: com.focusbyrj.app.data.VocabQuizWriter? = null
+
+    fun vocabWriter(context: Context): com.focusbyrj.app.data.VocabQuizWriter =
+        writer ?: com.focusbyrj.app.data.VocabQuizWriter(context).also { writer = it }
+}
+
 class BubbleChatActivity : ComponentActivity() {
 
     private val closeReceiver = object : BroadcastReceiver() {
@@ -318,14 +326,15 @@ fun ChatInterface() {
     var showNotificationColorsDialog by remember { mutableStateOf(false) }
     var showBubbleIconPicker by rememberSaveable { mutableStateOf(false) }
     var chatFontSizeSp by remember { mutableStateOf(prefs.getFloat("chat_font_size_sp", 15f)) }
-    var activeDrillSession by remember { mutableStateOf<DrillSession?>(null) }
+    val drillViewModel: ChatDrillViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    var activeDrillSession by drillViewModel::session
     val restoredDrillGeneration by com.focusbyrj.app.data.drill.DrillSessionRepository.restoreGenerationFlow.collectAsStateWithLifecycle()
     LaunchedEffect(restoredDrillGeneration) {
         if (activeDrillSession?.storageGeneration != restoredDrillGeneration) activeDrillSession = null
     }
     var drillSaveError by remember { mutableStateOf<String?>(null) }
     var finishingDrill by remember { mutableStateOf(false) }
-    val vocabQuizWriter = remember(context) { com.focusbyrj.app.data.VocabQuizWriter(context) }
+    val vocabQuizWriter = remember(drillViewModel) { drillViewModel.vocabWriter(context) }
     suspend fun saveDrill(session: DrillSession): ChatMessage? {
         if (finishingDrill) return null
         if (session.storageGeneration != com.focusbyrj.app.data.drill.DrillSessionRepository.storageGeneration) {
@@ -349,7 +358,7 @@ fun ChatInterface() {
     var showSolutionsJson by remember { mutableStateOf<String?>(null) }
     var showMysteryChestDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeDrillSession?.isBlitz) {
+    LaunchedEffect(activeDrillSession?.sessionId) {
         if (activeDrillSession?.isBlitz == true) {
             while (activeDrillSession?.isBlitz == true) {
                 delay(1000L)
@@ -1463,7 +1472,8 @@ fun ChatInterface() {
         coroutineScope.launch {
         if (finishingDrill) return@launch
         activeDrillSession?.let { session ->
-            if (!session.isBlitz && session.targetQuestions != -1 && session.total >= session.targetQuestions) {
+            if (session.targetQuestions > 0 || session.difficulty == "vocab") {
+                if (session.total < session.targetQuestions) return@let
                 val summaryMsg = saveDrill(session) ?: return@let
                 val questState = com.focusbyrj.app.util.DailyQuestManager.stateFlow.value
                 val hasMysteryBox = (questState.isEarlyBirdAvailable || questState.isNightOwlAvailable) && com.focusbyrj.app.util.AyvaAlertCategory.REWARDS.isEnabled(context)
@@ -1525,8 +1535,17 @@ fun ChatInterface() {
     val answeringSession = activeDrillSession
     val handleDrillAnswer: (Boolean, QuestionRecord) -> Unit = { isCorrect, qRecord ->
         activeDrillSession?.takeIf { !finishingDrill && it.sessionId == answeringSession?.sessionId }?.let { session ->
-            session.questionRecords.add(qRecord)
-            session.total++
+            if (!com.focusbyrj.app.ui.screens.drill.FullscreenDrillHelper.recordAnswer(session, qRecord, isCorrect)) return@let
+            if (isCorrect) {
+                try {
+                    com.focusbyrj.app.util.DailyQuestManager.recordCorrectAnswer()
+                    com.focusbyrj.app.util.DailyQuestManager.recordCombo(session.combo)
+                } catch (error: IllegalStateException) {
+                    android.util.Log.w("Drill", "Quest progress unavailable", error)
+                } catch (error: android.database.sqlite.SQLiteException) {
+                    android.util.Log.w("Drill", "Quest progress unavailable", error)
+                }
+            }
             if (session.difficulty == "vocab" && qRecord.vocabId != null && qRecord.vocabId > 0 && !qRecord.vocabType.isNullOrBlank()) {
                 vocabQuizWriter.enqueue(qRecord.vocabType, qRecord.vocabId, isCorrect, session.storageGeneration)
                 coroutineScope.launch {
@@ -1536,35 +1555,7 @@ fun ChatInterface() {
                     }
                 }
             }
-            if (isCorrect) {
-                session.correct++
-                session.combo++
-                if (session.combo > session.maxCombo) {
-                    session.maxCombo = session.combo
-                }
-                val comboMultiplier = when {
-                    session.combo >= 8 -> 2.0
-                    session.combo >= 5 -> 1.5
-                    session.combo >= 3 -> 1.25
-                    else -> 1.0
-                }
-                session.xp += (40 * comboMultiplier).toInt()
-                session.gold += (20 * comboMultiplier).toInt()
-                if (session.isBlitz) {
-                    session.blitzSecondsRemaining = session.blitzSecondsRemaining + 30
-                }
-            } else {
-                session.combo = 0
-            }
-            coroutineScope.launch {
-                delay(if (session.isBlitz) 450 else 700) // Fast next question with feedback time
-                // Check if session hasn't been ended during delay
-                if (activeDrillSession?.sessionId == session.sessionId && !finishingDrill) {
-                    if (session.targetQuestions <= 0) {
-                        generateNextQuestion()
-                    }
-                }
-            }
+            activeDrillSession = session.copy()
         }
         Unit
     }
@@ -1797,7 +1788,17 @@ fun ChatInterface() {
                             val repo = app.taskRepository
                             val task = repo.getTaskById(taskId)
                             if (task != null) {
-                                val completed = OfflineAssistant.execute(context, AssistantAction.CompleteTasks(listOf(taskId)))
+                                val completed = try {
+                                    OfflineAssistant.execute(context, AssistantAction.CompleteTasks(listOf(taskId)))
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    android.util.Log.w("BubbleChat", "Task completion could not be confirmed", error)
+                                    com.focusbyrj.app.util.AyvaTalkEngine.TalkResponse(
+                                        "Couldn't confirm the change. Check the task before retrying."
+                                    )
+                                }
+                                val isCompleted = repo.getTaskById(taskId)?.isCompleted == true
                                 withContext(Dispatchers.Main) {
                                     val newMessages = messages.map { m ->
                                         if (m.taskSummaryJson != null) {
@@ -1807,7 +1808,7 @@ fun ChatInterface() {
                                                 for (i in 0 until arr.length()) {
                                                     val item = arr.getJSONObject(i)
                                                     if (item.optLong("id") == taskId) {
-                                                        item.put("isCompleted", true)
+                                                        item.put("isCompleted", isCompleted)
                                                     }
                                                     newArr.put(item)
                                                 }

@@ -30,11 +30,11 @@ class VocabRepository(val vocabDao: VocabDao) {
     }
 
     suspend fun markIdiomLearned(id: Int) {
-        vocabDao.setIdiomLearned(id, System.currentTimeMillis())
+        vocabDao.recordIdiomExposure(id, System.currentTimeMillis())
     }
 
     suspend fun markOwsLearned(id: Int) {
-        vocabDao.setOwsLearned(id, System.currentTimeMillis())
+        vocabDao.recordOwsExposure(id, System.currentTimeMillis())
     }
 
     // Spaced repetition review candidate selection (Leitner queue: oldest unreviewed word)
@@ -50,11 +50,13 @@ class VocabRepository(val vocabDao: VocabDao) {
         return vocabDao.getAllRevisionOwsFallback(1, excludeId).firstOrNull()
     }
 
-    // When revision word is viewed, update review timestamp to cycle it to back of queue
-    suspend fun touchRevision(idiomId: Int?, owsId: Int?) {
-        val now = System.currentTimeMillis()
-        if (idiomId != null) vocabDao.setIdiomLearned(idiomId, now)
-        if (owsId != null) vocabDao.setOwsLearned(owsId, now)
+    /** A brief keeps the same exposure time when it is reopened or restored. */
+    suspend fun recordBriefExposure(idiomId: Int?, owsId: Int?, revIdiomId: Int?, revOwsId: Int?, shownAt: Long) {
+        if (shownAt <= 1L) return
+        com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+            listOfNotNull(idiomId, revIdiomId).distinct().forEach { vocabDao.recordIdiomExposure(it, shownAt) }
+            listOfNotNull(owsId, revOwsId).distinct().forEach { vocabDao.recordOwsExposure(it, shownAt) }
+        }
     }
 
     // Quiz feedback loop: updates mastery and sets review priority

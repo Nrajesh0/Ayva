@@ -144,12 +144,16 @@ object AssistantFeatureActions {
     private suspend fun requireCanChangeApps(context: Context, app: FocusApplication, packages: Set<String>) {
         if (packages.isEmpty()) return
         FocusSessionManager.refresh(context)
-        require(!FocusSessionManager.active.value && app.database.scheduleDao().getAllSchedulesSync().none { routine -> routine.mode == "HARD" && routine.isActiveAt() && routine.appsToBlock.split(',').any { it in packages } }) { "An active focus session or strict routine protects an app in this selection. Nothing changed" }
+        val schedules = app.database.scheduleDao().getAllSchedulesSync()
+        val hardRules = com.focusbyrj.app.data.BlockingRules.routines(schedules, java.util.Calendar.getInstance())
+        require(!FocusSessionManager.active.value && hardRules.none { it.mode == "HARD" && it.packageName in packages }) {
+            "An active focus session or strict routine protects an app in this selection. Nothing changed"
+        }
     }
-    private suspend fun requireCanChangeApp(context: Context, app: FocusApplication, pkg: String) {
-        FocusSessionManager.refresh(context)
-        require(!FocusSessionManager.active.value && app.database.scheduleDao().getAllSchedulesSync().none { it.mode == "HARD" && it.isActiveAt() && pkg in it.appsToBlock.split(',') }) { "An active focus session or strict routine protects that app rule" }
-    }
+
+    private suspend fun requireCanChangeApp(context: Context, app: FocusApplication, pkg: String) =
+        requireCanChangeApps(context, app, setOf(pkg))
+
     fun requireSafePackage(context: Context, pkg: String) {
         com.focusbyrj.app.util.AppCatalog.requireEligible(context, pkg)
     }

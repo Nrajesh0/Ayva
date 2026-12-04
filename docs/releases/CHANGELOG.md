@@ -2,7 +2,7 @@
 
 This is a compact implementation history, not a complete release list or a claim
 that every milestone was published. Use [GitHub Releases](https://github.com/Nrajesh0/Ayva/releases)
-for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.52 / 152. A version bump is not evidence of
+for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.53 / 153. A version bump is not evidence of
 publication; use GitHub Releases for the published status.
 
 | Checkpoint | Retained decision/outcome |
@@ -23,6 +23,7 @@ publication; use GitHub Releases for the published status.
 | 2.0.50 | Notes edit and Trash recovery, private Archive and snapshot restoration, attachment import and thumbnails, widget bindings, and legacy article migration |
 | 2.0.51 | Make Notes backup and Archive regression tests independent of startup cleanup and asynchronous save timing |
 | 2.0.52 | Preserve note identity across undo and redo, recover interrupted vault PIN changes, and improve widget editing, focus enforcement, and 16 KB Android compatibility |
+| 2.0.53 | Confirm chat app-rule changes, verify release APK signatures, recover interrupted reward and task-history updates, and improve reminders, plan saves, draft recovery, diagnostics, and Android permission flows |
 
 ## Spotlight tour verification
 

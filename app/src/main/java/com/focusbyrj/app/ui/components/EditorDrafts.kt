@@ -18,7 +18,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focusbyrj.app.util.backup.EncryptedSnapshotFile
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Uncommitted editor data; saving a draft never writes a task or habit. */
@@ -31,7 +37,9 @@ internal class EditorDraftStore(
         const val MAX_ENCRYPTED_BYTES = 650_000L
         const val MAX_CHARACTERS = 160_000
         private val lock = Any()
-        private val editors = mutableMapOf<String, String>()
+        private val editors = ConcurrentHashMap<String, String>()
+        private val pending = ConcurrentHashMap<String, PendingDraft>()
+        private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         private fun path(context: Context, key: String) =
             File(
@@ -49,11 +57,12 @@ internal class EditorDraftStore(
     }
 
     private val file = path(context, key)
+    private class PendingDraft(val content: String)
     private val predecessors =
         previousKeys.map { path(context, it) }.distinct().filter { it != file }
     private val owner = java.util.UUID.randomUUID().toString()
     private var claimed = false
-    private var closed = false
+    @Volatile private var closed = false
     private var predecessorRead: File? = null
     var restoreFailed: Boolean = false
         private set
@@ -63,7 +72,7 @@ internal class EditorDraftStore(
             editors[file.path] = owner
             // Transfer ownership so a late disposal from an earlier identifier cannot write over
             // the handover.
-            predecessors.filter(::exists).forEach { editors[it.path] = owner }
+            predecessors.filter { exists(it) || pending.containsKey(it.path) }.forEach { editors[it.path] = owner }
             claimed = true
         }
     }
@@ -72,16 +81,17 @@ internal class EditorDraftStore(
         synchronized(lock) {
             runCatching {
                     val source =
-                        file.takeIf(::exists)
-                            ?: predecessors.filter(::exists).maxByOrNull {
+                        file.takeIf { exists(it) || pending.containsKey(it.path) }
+                            ?: predecessors.filter { exists(it) || pending.containsKey(it.path) }.maxByOrNull {
                                 maxOf(it.lastModified(), File(it.path + ".bak").lastModified())
                             }
                             ?: return@runCatching JSONObject()
+                    predecessorRead = source.takeIf { it != file }
+                    pending[source.path]?.let { return@runCatching JSONObject(it.content) }
                     require(
                         maxOf(source.length(), File(source.path + ".bak").length()) <=
                             MAX_ENCRYPTED_BYTES
                     )
-                    predecessorRead = source.takeIf { it != file }
                     JSONObject(EncryptedSnapshotFile.read(source))
                 }
                 .getOrElse {
@@ -95,6 +105,7 @@ internal class EditorDraftStore(
             .filter { editors[it.path] == owner }
             .forEach {
                 androidx.core.util.AtomicFile(it).delete()
+                pending.remove(it.path)
                 editors.remove(it.path)
             }
     }
@@ -115,12 +126,43 @@ internal class EditorDraftStore(
             predecessorRead = null
         }
 
+    fun enqueueSave(content: String, onSaved: () -> Unit, onFailure: (Exception) -> Unit) {
+        if (closed || restoreFailed || editors[file.path] != owner) return
+        if (content.length > MAX_CHARACTERS) {
+            onFailure(IllegalArgumentException("This draft is too large to autosave. Save your changes before leaving."))
+            return
+        }
+        val draft = PendingDraft(content)
+        pending[file.path] = draft
+        writer.launch {
+            try {
+                val saved = synchronized(lock) {
+                    if (pending[file.path] !== draft || editors[file.path] != owner || closed) {
+                        false
+                    } else {
+                        save(JSONObject(content))
+                        pending.remove(file.path, draft)
+                        true
+                    }
+                }
+                if (saved) withContext(Dispatchers.Main) { onSaved() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (pending.remove(file.path, draft) && editors[file.path] == owner && !closed)
+                    withContext(Dispatchers.Main) { onFailure(error) }
+            }
+        }
+    }
+
     /** Late disposal or a delayed autosave cannot resurrect a committed/discarded draft. */
     fun discard() =
         synchronized(lock) {
             closed = true
             if (!claimed || editors[file.path] == owner) {
                 androidx.core.util.AtomicFile(file).delete()
+                pending.remove(file.path)
+                editors.remove(file.path, owner)
                 retirePredecessors()
             }
         }
@@ -155,10 +197,7 @@ internal fun PersistEditorDraft(store: EditorDraftStore, value: JSONObject) {
     val latest by rememberUpdatedState(snapshot)
     val saveFailureShown = remember(store) { java.util.concurrent.atomic.AtomicBoolean(false) }
     fun saveDraft(content: String) {
-        try {
-            store.save(JSONObject(content))
-            saveFailureShown.set(false)
-        } catch (error: Exception) {
+        store.enqueueSave(content, onSaved = { saveFailureShown.set(false) }) { error ->
             // A recoverable autosave error must not terminate an editor or its host app.
             // The atomic store keeps the last saved draft; current text stays in memory.
             android.util.Log.e("EditorDraft", "Could not save encrypted editor draft", error)

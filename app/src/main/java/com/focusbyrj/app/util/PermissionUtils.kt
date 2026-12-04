@@ -17,10 +17,14 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.Manifest
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
+import com.focusbyrj.app.ui.theme.findActivity
 
 object PermissionUtils {
+
+    private const val NOTIFICATION_PERMISSION_REQUEST = 7201
 
     fun hasUsageStatsPermission(context: Context): Boolean {
         try {
@@ -178,6 +182,19 @@ object PermissionUtils {
     }
 
     fun requestNotificationPermission(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val activity = context.findActivity()
+            val prefs = context.getSharedPreferences("runtime_permissions", Context.MODE_PRIVATE)
+            if (activity != null && (!prefs.getBoolean("notifications_requested", false) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS))
+            ) {
+                prefs.edit().putBoolean("notifications_requested", true).apply()
+                ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+                return
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {

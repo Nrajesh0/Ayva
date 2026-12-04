@@ -59,7 +59,7 @@ interface TaskDao {
         require(planning?.availableFrom == null || task.dueDate == null || planning.availableFrom <= task.dueDate) { "Start showing must be on or before the due date" }
         if (!old.isCompleted && task.isCompleted) TaskCompletionRules.validate(task, all)
         require(planning?.end == null || task.dueDate == null || planning.end!! <= task.dueDate) { "The work finishes after the deadline" }
-        if ((checkWork || planning?.workSessions != old.planning?.workSessions || planning?.prerequisiteTaskIds != old.planning?.prerequisiteTaskIds || planning?.afterMinutes != old.planning?.afterMinutes) && !task.isCompleted && !task.isTrashed && task.deletedAt == null) {
+        if ((checkWork || old.isCompleted || planning?.workSessions != old.planning?.workSessions || planning?.prerequisiteTaskIds != old.planning?.prerequisiteTaskIds || planning?.afterMinutes != old.planning?.afterMinutes) && !task.isCompleted && !task.isTrashed && task.deletedAt == null) {
             if (planning?.start != null) {
                 require(planning.missingPrerequisites == 0) { "Resolve missing prerequisites before scheduling this work" }
                 planning.prerequisiteTaskIds.forEach { id ->
@@ -70,6 +70,21 @@ interface TaskDao {
             val other = all.filter { it.id != task.id && !it.isCompleted && !it.isTrashed && it.deletedAt == null }
                 .flatMap { it.planning?.workSessions.orEmpty() }
             require(planning?.workSessions.orEmpty().none { a -> other.any { b -> a.start < b.end && b.start < a.end } }) { "The work overlaps another saved task" }
+        }
+        if (!task.isCompleted && !task.isTrashed && task.deletedAt == null &&
+            (old.isCompleted || old.planning?.end != planning?.end)
+        ) {
+            for (dependent in all) {
+                if (dependent.id == task.id || dependent.isCompleted || dependent.isTrashed || dependent.deletedAt != null) continue
+                val plan = dependent.planning ?: continue
+                val start = plan.start ?: continue
+                if (task.id !in plan.prerequisiteTaskIds) continue
+                val latestAllowedEnd = start - plan.afterMinutes * 60_000L
+                val previouslyReady = old.isCompleted || old.planning?.end?.let { it <= latestAllowedEnd } == true
+                require(!previouslyReady || planning?.end?.let { it <= latestAllowedEnd } == true) {
+                    "This change would move prerequisite work after a dependent task starts"
+                }
+            }
         }
         updateTask(task)
     }

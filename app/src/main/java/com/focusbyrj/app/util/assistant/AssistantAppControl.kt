@@ -9,9 +9,13 @@ import org.json.JSONObject
 
 /** Bulk manual rules use the full eligible installed catalogue, never just already-saved restrictions. */
 object AssistantAppControl {
+    private val command = Regex("(?i)^(?:(?:also|now|then)\\s+)?(?:(soft|hard|strict)\\s+)?(lock|block|restrict|shield|unlock|unblock|allow|unshield)(?:\\s+(.+))?$")
+    private val lockVerbs = setOf("lock", "block", "restrict", "shield")
+
     internal fun inventory(context: Context): String = AppCatalog.load(context).sortedBy { it.packageName }.joinToString("\n") { "${it.packageName}|${it.appName}|${it.category.name}" }
     private fun ids(json: JSONObject, key: String): Set<String> = json.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
     private fun text(raw: String) = raw.trim().trimEnd('.', '!', '?').replaceFirst(Regex("(?i)^please\\s+"), "")
+    internal fun isExplicitCommand(input: String): Boolean = command.matches(text(input))
     private data class Selection(val packages: Set<String> = emptySet(), val error: String? = null)
     private fun resolve(context: Context, raw: String, catalog: List<InstalledApp>, exclusion: Boolean = false): Selection {
         val query = text(raw).trim().trim('"')
@@ -44,7 +48,10 @@ object AssistantAppControl {
 
     suspend fun answer(context: Context, app: FocusApplication, state: AssistantSession, input: String): FeatureTurn? {
         val query = text(input).replaceFirst(Regex("(?i)^also (?=keep|leave)"), "")
-        val root = Regex("(?i)^(?:(?:also|now|then)\\s+)?(lock|block|unlock|unblock)(?:\\s+(.+))?$").matchEntire(query)
+        // Device features resolve this pronoun against the current usage report.
+        if (query.equals("restrict that app", ignoreCase = true)) return null
+        val root = command.matchEntire(query)
+        val requestedLock = root?.groupValues?.get(2)?.lowercase()?.let { it in lockVerbs }
         if (root == null && (AssistantFeatureLanguage.isRequest(query) || Regex("(?i)^add (?:an? )?(?:habit|routine|task|note)\\b").containsMatchIn(query))) return null
         val previous = fresh(state)
         val modifier = Regex("(?i)^(?:except|exclude|also exclude|excluding|leave out|remove|include|also include|add|also add|keep|leave|make|change|switch|set|only)\\b").containsMatchIn(query)
@@ -58,7 +65,7 @@ object AssistantAppControl {
             return FeatureTurn.Reply("Timed blocks aren't supported from chat. Manual lock/unlock changes have no automatic expiry. Use a timed focus session or a scheduled routine instead. Nothing changed.")
         val existing = app.database.appRestrictionDao().getAllRestrictionsSync().associateBy { it.packageName }
         val installed = AppCatalog.load(context)
-        val extras = if (root?.groupValues?.get(1)?.lowercase() in setOf("unlock", "unblock") || previous?.optBoolean("locked") == false) existing.values.filter { old -> old.packageName !in installed.map { it.packageName } }.mapNotNull { old ->
+        val extras = if (requestedLock == false || (root == null && previous?.optBoolean("locked") == false)) existing.values.filter { old -> old.packageName !in installed.map { it.packageName } }.mapNotNull { old ->
             runCatching { val info = context.packageManager.getApplicationInfo(old.packageName, 0); InstalledApp(old.packageName, context.packageManager.getApplicationLabel(info).toString(), AppCatalog.category(info, old.packageName)) }.getOrElse { InstalledApp(old.packageName, old.appName, AppCategory.OTHERS) }
         } else emptyList()
         val catalog = AppCatalog.filter(installed + extras)
@@ -91,12 +98,12 @@ object AssistantAppControl {
         var revise = root == null
         var forced: Pair<Set<String>, Boolean>? = null
         if (root != null) {
-            locked = root.groupValues[1].lowercase() in setOf("lock", "block")
-            val subject = root.groupValues[2].trim().replace(Regex("(?i)\\s+too$"), "")
+            locked = requestedLock == true
+            val subject = root.groupValues[3].trim().replace(Regex("(?i)\\s+too$"), "")
             if (subject.isBlank()) return FeatureTurn.Reply("Which apps? Name them, use a category such as social, or say ‘lock all except WhatsApp’.")
             val halves = subject.split(Regex("(?i)\\s+(?:except|excluding|apart from|but not)\\s+"), limit = 2)
             val target = halves[0].replaceFirst(Regex("(?i)\\s+in (?:soft|strict|hard) mode$"), "")
-            mode = if (Regex("(?i)\\bsoft mode$").containsMatchIn(halves[0])) "SOFT" else "HARD"
+            mode = if (root.groupValues[1].equals("soft", true) || Regex("(?i)\\bsoft mode$").containsMatchIn(halves[0])) "SOFT" else "HARD"
             val pronoun = target.lowercase() in setOf("it", "that app", "them", "those apps", "these apps", "all of them")
             if (pronoun) {
                 if (previous == null) return FeatureTurn.Reply("Which apps do you mean? Name them or ask for a fresh lock/unlock selection.")

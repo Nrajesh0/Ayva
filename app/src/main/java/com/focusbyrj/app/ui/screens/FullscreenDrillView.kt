@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.sp
 import com.focusbyrj.app.ui.screens.drill.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.focusbyrj.app.util.DailyQuestManager
 import com.focusbyrj.app.util.FocusEconomyManager
 import com.focusbyrj.app.util.GamificationHaptics
 import org.json.JSONObject
@@ -65,11 +64,11 @@ fun FullscreenDrillView(
     val context = LocalContext.current
     val isDark = isSystemInDarkTheme()
 
-    val parsedQuestions = remember(activeSession.preGeneratedQuestions.toList(), allQuestions) {
+    val parsedQuestions = remember(activeSession.sessionId, activeSession.preGeneratedQuestions.toList(), allQuestions) {
         if (activeSession.preGeneratedQuestions.isNotEmpty()) {
             activeSession.preGeneratedQuestions.mapIndexed { idx, json ->
                 ChatMessage(
-                    id = "pre_$idx",
+                    id = "${activeSession.sessionId}_$idx",
                     text = "Arithmetic Drill",
                     isUser = false,
                     isArithmetic = true,
@@ -82,12 +81,15 @@ fun FullscreenDrillView(
     }
 
     val questionsList = parsedQuestions
-    var questionIndex by remember(questionsList.size) { mutableStateOf(activeSession.highestSeenIndex.coerceIn(0, (questionsList.size - 1).coerceAtLeast(0))) }
-
+    var questionIndex by androidx.compose.runtime.saveable.rememberSaveable(activeSession.sessionId) {
+        mutableStateOf(activeSession.highestSeenIndex.coerceIn(0, (questionsList.size - 1).coerceAtLeast(0)))
+    }
+    var previousQuestionCount by remember(activeSession.sessionId) { mutableStateOf(questionsList.size) }
     LaunchedEffect(questionsList.size) {
-        if (activeSession.targetQuestions <= 0 && questionsList.size > 1) {
-            questionIndex = (questionsList.size - 1).coerceAtLeast(0)
+        if (questionsList.size > previousQuestionCount && questionIndex == previousQuestionCount - 1) {
+            questionIndex++
         }
+        previousQuestionCount = questionsList.size
     }
 
     LaunchedEffect(questionIndex) {
@@ -335,21 +337,7 @@ fun FullscreenDrillView(
                                 selectedIndex = optIndex
                                 val isCorrectAnswer = (optIndex == correctIndex)
 
-                                val (newCombo, newMax) = FullscreenDrillHelper.updateCombo(
-                                    activeSession.combo,
-                                    activeSession.maxCombo,
-                                    isCorrectAnswer
-                                )
-                                activeSession.combo = newCombo
-                                activeSession.maxCombo = newMax
-
-                                if (isCorrectAnswer) {
-                                    DailyQuestManager.recordCorrectAnswer()
-                                    DailyQuestManager.recordCombo(newCombo)
-                                    GamificationHaptics.playCombo(context, newCombo)
-                                } else {
-                                    GamificationHaptics.playWrong(context)
-                                }
+                                val answeredIndex = questionIndex
 
                                 val qRecord = QuestionRecord(
                                     questionNumber = questionIndex + 1,
@@ -363,21 +351,20 @@ fun FullscreenDrillView(
                                     vocabType = vocabType,
                                     vocabId = vocabId
                                 )
-                                activeSession.attemptedIndices.add(questionIndex)
                                 onAnswerSubmitted(isCorrectAnswer, qRecord)
-                                
-                                if (activeSession.targetQuestions > 0) {
-                                    coroutineScope.launch {
-                                        delay(700)
-                                        if (questionIndex < questionsList.size - 1) {
-                                            // Auto advance to next question
-                                            // Only if the next question is not attempted
-                                            if (!activeSession.attemptedIndices.contains(questionIndex + 1)) {
-                                                questionIndex++
+                                if (isCorrectAnswer) GamificationHaptics.playCombo(context, activeSession.combo)
+                                else GamificationHaptics.playWrong(context)
+
+                                coroutineScope.launch {
+                                    delay(if (activeSession.isBlitz) 450 else 700)
+                                    if (questionIndex == answeredIndex) {
+                                        when {
+                                            questionIndex < questionsList.lastIndex -> {
+                                                if (questionIndex + 1 !in activeSession.attemptedIndices) questionIndex++
                                             }
-                                        } else {
-                                            // Reached end of test, show grid
-                                            showGridDialog = true
+                                            activeSession.targetQuestions <= 0 && activeSession.difficulty != "vocab" ->
+                                                onNextQuestion?.invoke()
+                                            else -> showGridDialog = true
                                         }
                                     }
                                 }
@@ -499,6 +486,10 @@ fun FullscreenDrillView(
                 onNext = {
                     if (questionIndex < questionsList.size - 1) {
                         questionIndex++
+                    } else if (activeSession.targetQuestions > 0 &&
+                        activeSession.total < activeSession.targetQuestions
+                    ) {
+                        showGridDialog = true
                     } else {
                         onNextQuestion?.invoke()
                     }

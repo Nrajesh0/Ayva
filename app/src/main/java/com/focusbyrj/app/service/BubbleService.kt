@@ -631,6 +631,7 @@ class BubbleService : Service() {
             val isEnabled = prefs.getBoolean("bubble_enabled", false)
             if (isEnabled && !isSnoozed(this) && !isHiddenForPermission) {
                 addBubbleToWindowManager()
+                if (!isBubbleAdded || bubbleView?.isAttachedToWindow != true) return
                 if (isPeeking) {
                     peekBubble(force = true)
                 } else {
@@ -800,7 +801,8 @@ class BubbleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (isChatOpen) return@setOnTouchListener true // don't drag if chat open
+                    if (isChatOpen || !view.isAttachedToWindow) return@setOnTouchListener true
+                    val params = layoutParams ?: return@setOnTouchListener true
                     
                     peekAnimator?.cancel()
                     
@@ -813,13 +815,17 @@ class BubbleService : Service() {
                         val screenHeight = displayMetrics.heightPixels
                         val bubbleSize = (60 * displayMetrics.density).toInt()
 
-                        layoutParams!!.x = (initialX + dx.toInt()).coerceIn(0, screenWidth - bubbleSize)
-                        layoutParams!!.y = (initialY + dy.toInt()).coerceIn(0, screenHeight - bubbleSize)
-                        windowManager.updateViewLayout(bubbleView, layoutParams)
+                        params.x = (initialX + dx.toInt()).coerceIn(0, (screenWidth - bubbleSize).coerceAtLeast(0))
+                        params.y = (initialY + dy.toInt()).coerceIn(0, (screenHeight - bubbleSize).coerceAtLeast(0))
+                        try {
+                            windowManager.updateViewLayout(view, params)
+                        } catch (_: IllegalArgumentException) {
+                            return@setOnTouchListener true
+                        }
                         
                         val cSize = (56 * displayMetrics.density).toInt()
-                        val bubbleCenterX = layoutParams!!.x + bubbleSize / 2
-                        val bubbleCenterY = layoutParams!!.y + bubbleSize / 2
+                        val bubbleCenterX = params.x + bubbleSize / 2
+                        val bubbleCenterY = params.y + bubbleSize / 2
                         val closeCenterX = screenWidth / 2
                         val closeCenterY = screenHeight - (40 * displayMetrics.density).toInt() - cSize / 2
                         

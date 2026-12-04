@@ -3,6 +3,8 @@ package com.focusbyrj.app.util
 import androidx.test.core.app.ApplicationProvider
 import com.focusbyrj.app.FocusApplication
 import com.focusbyrj.app.data.*
+import com.focusbyrj.app.util.assistant.AssistantAction
+import com.focusbyrj.app.util.assistant.AssistantActionExecutor
 import com.focusbyrj.app.util.backup.*
 import java.util.Calendar
 import kotlinx.coroutines.*
@@ -41,6 +43,25 @@ class RewardConsistencyTest {
     private val date = "2026-11-22"
 
     @Test
+    fun assistantTaskCompletionAndUndoKeepOneRewardAndCurrentHistory() = runBlocking {
+        val taskId = db.taskDao().insertTaskChecked(Task(title = "Synthetic task"))
+        val action = AssistantAction.CompleteTasks(listOf(taskId))
+
+        val completed = AssistantActionExecutor.execute(app, action)
+        assertTrue(CompletedTaskHistoryManager.getTodayCompletedTasks(app).any { it.id == taskId })
+        assertEquals(30, economy.getInt("pending_xp", 0))
+        assertEquals(1, economy.getInt("lifetime_tasks_completed", 0))
+
+        AssistantActionExecutor.undo(app, completed.undo)
+        assertTrue(CompletedTaskHistoryManager.getTodayCompletedTasks(app).none { it.id == taskId })
+        AssistantActionExecutor.execute(app, action)
+        assertTrue(CompletedTaskHistoryManager.getTodayCompletedTasks(app).any { it.id == taskId })
+        assertEquals(30, economy.getInt("pending_xp", 0))
+        assertEquals(1, economy.getInt("lifetime_tasks_completed", 0))
+        assertTrue(db.earnedRewardDao().pending().isEmpty())
+    }
+
+    @Test
     fun undoAndRepeatCannotEarnTheGoalTwice() = runBlocking {
         val id = habit()
         db.habitDao().incrementWithReward(id, date, 1)
@@ -48,6 +69,30 @@ class RewardConsistencyTest {
         assertEquals(25, economy.getInt("pending_xp", 0))
         db.habitDao().decrementChecked(id, date)
         db.habitDao().incrementWithReward(id, date, 2)
+        RewardDelivery.drain(app)
+        assertEquals(25, economy.getInt("pending_xp", 0))
+        assertEquals(15, economy.getInt("pending_gold", 0))
+    }
+
+    @Test
+    fun reminderLoggingCreditsTheSameReceiptOnlyOnce() = runBlocking {
+        val id = db.habitDao().insertHabit(Habit(title = "Reminder", targetPerDay = 1, isReminderEnabled = true))
+        val result = RewardDelivery.logHabitReminder(app, id)
+        assertNotNull(result)
+        assertEquals(1, result!!.second.completedCount)
+        RewardDelivery.drain(app)
+        assertTrue(db.earnedRewardDao().pending().isEmpty())
+        assertEquals(25, economy.getInt("pending_xp", 0))
+        assertEquals(15, economy.getInt("pending_gold", 0))
+    }
+
+    @Test
+    fun migratingAPartialHabitKeepsTodaysRemainingRewards() = runBlocking {
+        val day = java.time.LocalDate.now().toString()
+        val id = habit(2)
+        db.habitDao().insertOrIgnoreLog(HabitLog(habitId = id, date = day, completedCount = 1, targetCount = 2))
+        FocusDatabase.seedLegacyRewards(db.openHelper.writableDatabase)
+        db.habitDao().incrementWithReward(id, day, System.currentTimeMillis())
         RewardDelivery.drain(app)
         assertEquals(25, economy.getInt("pending_xp", 0))
         assertEquals(15, economy.getInt("pending_gold", 0))

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,7 +39,11 @@ import androidx.navigation.NavController
 import com.focusbyrj.app.R
 import com.focusbyrj.app.service.BubbleService
 import com.focusbyrj.app.ui.components.ProfessionalSlider
+import com.focusbyrj.app.ui.components.rememberDevicePermissions
+import com.focusbyrj.app.ui.components.rememberSetting
 import com.focusbyrj.app.util.BubbleIconManager
+import com.focusbyrj.app.util.DevicePermission
+import com.focusbyrj.app.util.PermissionUtils
 import java.util.*
 
 data class BubbleAccentColor(val name: String, val hex: String)
@@ -62,6 +67,26 @@ fun BubbleSettingsScreen(navController: NavController) {
     val prefs = remember { context.getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE) }
 
     var isBubbleEnabled by com.focusbyrj.app.ui.components.rememberSetting(prefs, "bubble_enabled", false)
+    val permissions by rememberDevicePermissions()
+    val hasOverlay = DevicePermission.OVERLAY in permissions.granted
+    var enableAfterPermission by rememberSaveable { mutableStateOf(false) }
+
+    fun enableBubble() {
+        isBubbleEnabled = true
+        prefs.edit().putBoolean("bubble_enabled", true).apply()
+        if (!BubbleService.startIfEnabled(context, ignoreSnooze = true)) {
+            isBubbleEnabled = false
+            prefs.edit().putBoolean("bubble_enabled", false).apply()
+            android.widget.Toast.makeText(context, "Couldn't start the chat bubble. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(hasOverlay, enableAfterPermission) {
+        if (hasOverlay && enableAfterPermission) {
+            enableAfterPermission = false
+            enableBubble()
+        }
+    }
     var morningBriefTime by com.focusbyrj.app.ui.components.rememberSetting(prefs, "morning_brief_time", "08:00 AM")
     var eveningBriefTime by com.focusbyrj.app.ui.components.rememberSetting(prefs, "evening_brief_time", "08:00 PM")
     var vacationMode by com.focusbyrj.app.ui.components.rememberSetting(prefs, "vacation_mode", false)
@@ -80,11 +105,15 @@ fun BubbleSettingsScreen(navController: NavController) {
         if (com.focusbyrj.app.ui.components.SettingsSearchCatalog.id(searchTarget) in setOf("bubble.opacity", "bubble.depth", "bubble.glow", "bubble.accent", "bubble.docking")) isDockingSettingsExpanded = true
     }
 
-    var hiddenOpacity by remember { mutableStateOf(prefs.getInt("bubble_hidden_opacity", 85).coerceIn(20, 100)) }
-    var hiddenAmount by remember { mutableStateOf(prefs.getInt("bubble_hidden_amount", 60).coerceIn(25, 85)) }
-    var glowIntensity by remember { mutableStateOf(prefs.getInt("bubble_glow_intensity", 65).coerceIn(0, 100)) }
-    var accentColorHex by remember { mutableStateOf(prefs.getString("bubble_accent_color", "#4ADE80") ?: "#4ADE80") }
-    var isCurrentlySnoozed by remember { mutableStateOf(BubbleService.isSnoozed(context)) }
+    val storedOpacity by rememberSetting(prefs, "bubble_hidden_opacity", 85)
+    val storedAmount by rememberSetting(prefs, "bubble_hidden_amount", 60)
+    val storedGlow by rememberSetting(prefs, "bubble_glow_intensity", 65)
+    val hiddenOpacity = storedOpacity.coerceIn(20, 100)
+    val hiddenAmount = storedAmount.coerceIn(25, 85)
+    val glowIntensity = storedGlow.coerceIn(0, 100)
+    val accentColorHex by rememberSetting(prefs, "bubble_accent_color", "#4ADE80")
+    val snoozedUntil by rememberSetting(prefs, BubbleService.PREFS_KEY_SNOOZED_UNTIL, 0L)
+    val isCurrentlySnoozed = snoozedUntil != 0L && BubbleService.isSnoozed(context)
 
     fun notifyService() {
         try {
@@ -145,22 +174,22 @@ fun BubbleSettingsScreen(navController: NavController) {
                         SettingsSwitchRow(
                             icon = Icons.Filled.Chat,
                             title = "Enable Chat Bubble",
-                            subtitle = "Show floating assistant icon across apps",
-                            checked = isBubbleEnabled,
-                            onCheckedChange = {
-                                isBubbleEnabled = it
-                                prefs.edit().putBoolean("bubble_enabled", it).apply()
-
-                                if (it) {
-                                    BubbleService.clearSnooze(context)
-                                    BubbleService.startIfEnabled(context, ignoreSnooze = true)
-                                    isCurrentlySnoozed = false
-                                } else {
+                            subtitle = if (hasOverlay) "Show floating assistant icon across apps"
+                                else "Allow display over other apps to enable the bubble",
+                            checked = isBubbleEnabled && hasOverlay,
+                            onCheckedChange = { enabled ->
+                                if (!enabled) {
+                                    enableAfterPermission = false
                                     BubbleService.disable(context)
+                                } else if (hasOverlay) {
+                                    enableBubble()
+                                } else {
+                                    enableAfterPermission = true
+                                    PermissionUtils.requestOverlayPermission(context)
                                 }
                             }
                         )
-                        if (isCurrentlySnoozed && isBubbleEnabled) {
+                        if (isCurrentlySnoozed && isBubbleEnabled && hasOverlay) {
                             Surface(
                                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(12.dp),
@@ -192,7 +221,6 @@ fun BubbleSettingsScreen(navController: NavController) {
                                         onClick = {
                                             BubbleService.clearSnooze(context)
                                             context.sendBroadcast(Intent(BubbleService.ACTION_RESUME_BUBBLE).setPackage(context.packageName))
-                                            isCurrentlySnoozed = false
                                         }
                                     ) {
                                         Text("Resume")
@@ -389,7 +417,6 @@ fun BubbleSettingsScreen(navController: NavController) {
                             AccentColorDropdownRow(
                                 selectedHex = accentColorHex,
                                 onColorSelected = { newHex ->
-                                    accentColorHex = newHex
                                     prefs.edit().putString("bubble_accent_color", newHex).apply()
                                     notifyService()
                                 }
@@ -409,7 +436,6 @@ fun BubbleSettingsScreen(navController: NavController) {
                                 valueRange = 20..100,
                                 unit = "%",
                                 onValueChange = { newVal ->
-                                    hiddenOpacity = newVal
                                     prefs.edit().putInt("bubble_hidden_opacity", newVal).apply()
                                     notifyService()
                                 }
@@ -429,7 +455,6 @@ fun BubbleSettingsScreen(navController: NavController) {
                                 valueRange = 25..85,
                                 unit = "%",
                                 onValueChange = { newVal ->
-                                    hiddenAmount = newVal
                                     prefs.edit().putInt("bubble_hidden_amount", newVal).apply()
                                     notifyService()
                                 }
@@ -449,7 +474,6 @@ fun BubbleSettingsScreen(navController: NavController) {
                                 valueRange = 0..100,
                                 unit = "%",
                                 onValueChange = { newVal ->
-                                    glowIntensity = newVal
                                     prefs.edit().putInt("bubble_glow_intensity", newVal).apply()
                                     notifyService()
                                 }

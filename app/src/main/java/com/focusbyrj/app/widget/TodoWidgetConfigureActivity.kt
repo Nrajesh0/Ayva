@@ -1,5 +1,6 @@
 package com.focusbyrj.app.widget
 
+import com.focusbyrj.app.R
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
@@ -64,6 +65,7 @@ class TodoWidgetConfigureActivity : ComponentActivity() {
                         // Push widget update
                         if (appWidgetId != 0) {
                             TodoWidgetProvider.updateWidget(this, appWidgetManager, appWidgetId)
+                            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list_view)
                         } else {
                             TodoWidgetProvider.updateAllWidgets(this)
                         }

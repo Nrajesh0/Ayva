@@ -53,6 +53,18 @@ class AssistantAppControlTest {
     private fun undo(response: AyvaTalkEngine.TalkResponse) = response.actions.filterIsInstance<TalkAction.AskQuery>().first { it.query.startsWith("/ayva undo ") }.query
     private suspend fun rules() = db.appRestrictionDao().getAllRestrictionsSync()
 
+    @Test fun alternativeWordingUsesTheSameAppRulePreview() = runBlocking {
+        val preview = say("soft restrict Reader")
+        assertTrue(rules().isEmpty())
+        say(confirm(preview))
+        assertEquals("SOFT", rules().single().mode)
+
+        val unlock = say("allow Reader")
+        assertTrue(rules().single().isRestricted)
+        say(confirm(unlock))
+        assertFalse(rules().single().isRestricted)
+    }
+
     @Test fun lockAllIncludesAppsWithoutAnySavedRuleAndExcludesSystemControls() = runBlocking {
         assertEquals(setOf(instagram, whatsapp, reader), AppCatalog.load(context).map { it.packageName }.toSet())
         db.appRestrictionDao().insertRestriction(AppRestriction(reader, "Reader", isRestricted = false))

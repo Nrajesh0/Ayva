@@ -95,8 +95,8 @@ class FocusApplication : Application(), ImageLoaderFactory {
     private fun initializeAfterRecovery() {
         com.focusbyrj.app.util.AppThemeManager.init(this)
         com.focusbyrj.app.util.LicenseManager.init(this)
-        com.focusbyrj.app.util.FocusStatsManager.init(this)
         com.focusbyrj.app.util.FocusEconomyManager.init(this)
+        com.focusbyrj.app.util.FocusStatsManager.init(this)
         com.focusbyrj.app.util.FocusSessionManager.restore(this)
         com.focusbyrj.app.util.AptitudeManager.init(this)
         com.focusbyrj.app.util.DailyQuestManager.init(this)

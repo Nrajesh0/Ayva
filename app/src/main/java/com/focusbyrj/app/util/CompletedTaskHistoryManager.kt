@@ -59,33 +59,31 @@ object CompletedTaskHistoryManager {
         completedAt: Long = System.currentTimeMillis()
     ) {
         try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val currentList = loadAllRecords(prefs).toMutableList()
-
-            // Remove if duplicate id exists to avoid multiple records
-            currentList.removeAll { (task.id != 0L && it.id == task.id) || (task.id == 0L && it.title == task.title) }
-
-            val effectiveCompletedAt = task.completedAt ?: completedAt
-            val record = CompletedTaskRecord(
-                id = task.id,
-                title = task.title,
-                details = task.details,
-                dueDate = task.dueDate,
-                completedAt = effectiveCompletedAt,
-                type = task.type.name,
-                isPriority = task.isPriority
-            )
-            currentList.add(record)
-
-            // Auto-purge any tasks completed before 12 AM of today
-            val startOfDay = getStartOfTodayMs()
-            val validToday = currentList.filter { it.completedAt >= startOfDay }
-
-            saveRecords(prefs, validToday)
+            writeRecord(context, task, completedAt)
             Log.d(TAG, "Recorded completed task history")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to record completed task", e)
         }
+    }
+
+    @Synchronized
+    internal fun reconcileTask(context: Context, taskId: Long, task: Task?) {
+        val completedAt = task?.completedAt
+        if (task != null && task.isCompleted && !task.isTrashed && completedAt != null) {
+            writeRecord(context, task, completedAt)
+        } else {
+            removeCompletedTasks(context, setOf(taskId))
+        }
+    }
+
+    private fun writeRecord(context: Context, task: Task, completedAt: Long) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val history = loadAllRecords(prefs).toMutableList()
+        history.removeAll { if (task.id == 0L) it.title == task.title else it.id == task.id }
+        history.add(CompletedTaskRecord(task.id, task.title, task.details, task.dueDate,
+            task.completedAt ?: completedAt, task.type.name, task.isPriority))
+        val startOfDay = getStartOfTodayMs()
+        saveRecords(prefs, history.filter { it.completedAt >= startOfDay })
     }
 
     /**

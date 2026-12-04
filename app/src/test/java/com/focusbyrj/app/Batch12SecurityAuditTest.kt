@@ -203,6 +203,21 @@ class Batch12SecurityAuditTest {
     }
 
     @Test
+    fun oneAnswerChangesDrillTotalsAndComboOnlyOnce() {
+        val session = com.focusbyrj.app.data.drill.DrillSession(difficulty = "easy", isBlitz = true, blitzSecondsRemaining = 300)
+        val answer = com.focusbyrj.app.data.drill.QuestionRecord(
+            1, "Arithmetic", "2 + 2", listOf("3", "4"), 1, 1, "correct", "2 + 2 = 4"
+        )
+        assertTrue(FullscreenDrillHelper.recordAnswer(session, answer, true))
+        assertFalse(FullscreenDrillHelper.recordAnswer(session, answer, true))
+        assertEquals(1, session.total)
+        assertEquals(1, session.combo)
+        assertEquals(40, session.xp)
+        assertEquals(330, session.blitzSecondsRemaining)
+        assertEquals(listOf(answer), session.questionRecords)
+    }
+
+    @Test
     fun test_BATCH_12_009_fullscreenDrillView_comboProgressionAndCorrectIndex() {
         // Combo starts at 0, first correct answer progresses combo to 1 and maxCombo to 1
         val firstCorrect = FullscreenDrillHelper.updateCombo(0, 0, isCorrect = true)

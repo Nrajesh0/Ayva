@@ -50,6 +50,7 @@ object TaskReminderHelper {
 
         // If the task due time has arrived or passed recently (within 30 mins), trigger immediately
         if (task.dueDate <= now) {
+            cancelDeadlineReminderById(context, task.id)
             if (now - task.dueDate <= 30 * 60 * 1000L) {
                 kotlin.runCatching {
                     context.sendBroadcast(intent)
@@ -200,22 +201,15 @@ object TaskReminderHelper {
             onDone?.invoke()
             return
         }
-        TaskNotifications.cancel(context, taskId)
-        cancelReminderById(context, taskId)
-        com.focusbyrj.app.service.TaskReminderOverlayManager.dismissTask(taskId, context)
-
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val existing = app.database.taskDao().getTaskById(taskId)
-                if (existing?.isCompleted == true) {
-                    com.focusbyrj.app.util.assistant.AssistantActionExecutor.execute(context,
-                        com.focusbyrj.app.util.assistant.AssistantAction.EditTasks(listOf(taskId), com.focusbyrj.app.util.assistant.TaskField.REOPEN, "true"))
-                }
-                com.focusbyrj.app.util.assistant.AssistantActionExecutor.execute(context,
-                    com.focusbyrj.app.util.assistant.AssistantAction.EditTasks(listOf(taskId), com.focusbyrj.app.util.assistant.TaskField.DUE, newDueDate.toString()))
+                com.focusbyrj.app.util.assistant.AssistantActionExecutor.rescheduleTask(context, taskId, newDueDate)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.e("TaskReminderHelper", "Couldn't reschedule task", e)
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(context, e.message ?: "Could not reschedule the task.", android.widget.Toast.LENGTH_LONG).show()
+                }
             } finally {
                 if (onDone != null) {
                     withContext(Dispatchers.Main) {

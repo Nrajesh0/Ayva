@@ -82,6 +82,7 @@ fun FullscreenDrillSummaryView(
     val maxCombo = jsonObj.optInt("maxCombo", 0)
     val comboBonusXp = jsonObj.optInt("comboBonusXp", 0)
     val currentStreak = jsonObj.optInt("currentStreak", 0)
+    val longestStreak = jsonObj.optInt("longestStreak", currentStreak)
     val streakBonusPercent = jsonObj.optInt("streakBonusPercent", 0)
     val isPerfect = jsonObj.optBoolean("isPerfect", false) || (total >= 10 && correct == total)
 
@@ -435,7 +436,7 @@ fun FullscreenDrillSummaryView(
                                             color = Color(0xFFFFC800)
                                         )
                                         Text(
-                                            text = "${Math.max(currentStreak, 1)} Days", // Assume longest is at least current for display
+                                            text = "$longestStreak Days",
                                             style = MaterialTheme.typography.titleLarge.copy(
                                                 fontWeight = FontWeight.Black,
                                                 fontSize = 22.sp

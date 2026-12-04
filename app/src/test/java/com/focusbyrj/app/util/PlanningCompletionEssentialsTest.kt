@@ -55,6 +55,20 @@ class PlanningCompletionEssentialsTest {
     }
     private fun session(id: String, hour: Int, minutes: Int = 20) = WorkSession(id, now + (hour - 8) * 3_600_000L, minutes)
 
+    @Test fun savingThroughAnOlderStoreKeepsOtherWorkspaces() {
+        val first = PlanWorkspace(goal = "First plan")
+        val other = PlanWorkspace(goal = "Another plan")
+        val olderStore = ConversationPlanStore(context)
+        olderStore.put(first)
+        ConversationPlanStore(context).put(other)
+
+        olderStore.put(first.copy(revision = 2, goal = "Updated first plan"))
+
+        val restored = ConversationPlanStore(context).all().associateBy { it.id }
+        assertEquals("Updated first plan", restored[first.id]?.goal)
+        assertEquals(other.goal, restored[other.id]?.goal)
+    }
+
     @Test fun separateWorkAlarmsSurviveWithoutDeadlineAndMovesCancelOldIdentities(): Unit = runBlocking {
         val base = System.currentTimeMillis() + 3_600_000
         val sessions = listOf(WorkSession("one", base, 20), WorkSession("two", base + 3_600_000, 20))
@@ -178,6 +192,27 @@ class PlanningCompletionEssentialsTest {
         catch (_: IllegalArgumentException) { }
         assertEquals("First", db.taskDao().getTaskById(first)!!.title)
     }
+    @Test fun invalidRescheduleLeavesCompletedTaskUntouched(): Unit = runBlocking {
+        val plan = TaskPlanning(minutes = 20).withSessions(listOf(session("work", 10)))
+        val task = Task(title = "Completed task", dueDate = now + 4 * 3_600_000L,
+            planningJson = plan.json(), isCompleted = true, completedAt = now)
+        val id = db.taskDao().insertTask(task)
+        assertTrue(runCatching { AssistantActionExecutor.rescheduleTask(context, id, now + 3_600_000L) }.isFailure)
+        assertEquals(task.copy(id = id), db.taskDao().getTaskById(id))
+    }
+
+    @Test fun cannotMovePrerequisiteWorkAfterItsDependentStarts(): Unit = runBlocking {
+        val dao = db.taskDao()
+        val plan = TaskPlanning(minutes = 20).withSessions(listOf(session("prerequisite", 9)))
+        val id = dao.insertTaskChecked(Task(title = "Prerequisite", planningJson = plan.json()))
+        dao.insertTaskChecked(Task(title = "Dependent", planningJson = TaskPlanning(minutes = 20, prerequisiteTaskIds = setOf(id))
+            .withSessions(listOf(session("dependent", 12))).json()))
+        val stored = dao.getTaskById(id)!!
+        val later = stored.copy(planningJson = plan.withSessions(listOf(session("prerequisite", 13))).json())
+        assertTrue(runCatching { dao.updateTaskChecked(later, stored.updatedAt) }.isFailure)
+        assertEquals(stored, dao.getTaskById(id))
+    }
+
     @Test fun rollingSnapshotRestoresWorkspaceLibraryAndClearsAuthority(): Unit = runBlocking {
         val noteDao = NoteDatabase.getInstance(context).noteDao(); noteDao.deleteAllNotes()
         say("/plan a trip"); say("add Research for 20 minutes"); say("save plan")

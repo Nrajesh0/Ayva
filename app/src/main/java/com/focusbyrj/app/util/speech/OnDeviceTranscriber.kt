@@ -248,6 +248,7 @@ class OnDeviceTranscriber(private val context: Context) {
                             failRecording("Cannot access the microphone. Check the device microphone privacy toggle and close other recording apps, then retry.")
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT,
                         SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
+                            finishSegment(null)
                             // A busy provider is still connected; churning clients makes it worse.
                             val rebind = error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY
                             if (++transientErrors <= 3) restartListening(generation, 1500L * transientErrors, rebind = rebind)
@@ -481,6 +482,7 @@ class OnDeviceTranscriber(private val context: Context) {
     @androidx.annotation.MainThread
     fun cancelRecording() {
         endRecognition()
+        rateLimitErrors = 0
         onTranscriptCallback = null
         accumulatedSentences.clear()
         finalizedSentences.clear()

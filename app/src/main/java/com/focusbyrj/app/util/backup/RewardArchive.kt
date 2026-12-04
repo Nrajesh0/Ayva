@@ -50,10 +50,10 @@ internal object RewardArchive {
                 row.id.length in 1..120 &&
                     ids.add(row.id) &&
                     row.sourceId > 0 &&
-                    row.kind in setOf("HABIT_LOG", "HABIT_GOAL", "ROUTINE") &&
+                    row.kind in setOf("HABIT_LOG", "HABIT_GOAL", "ROUTINE", "TASK_COMPLETION") &&
                     row.ordinal >= 0 &&
                     row.xp in 0..100 &&
-                    row.gold in 0..25 &&
+                    row.gold in 0..(if (row.kind == "TASK_COMPLETION") 30 else 25) &&
                     row.period.length in 1..80 &&
                     row.state in setOf("APPLIED", "RUNNING", "CANCELLED") &&
                     unique.add(listOf(row.kind, row.sourceId, row.period, row.ordinal))
@@ -64,7 +64,10 @@ internal object RewardArchive {
                 require(row.endAt > 0)
                 BackupArchiveLimits.checkEmbeddedJson(row.snapshot)
                 ScheduleJson.decode(JSONObject(row.snapshot))
-            } else require(row.snapshot.isEmpty() && row.state == "APPLIED")
+            } else {
+                require(row.snapshot.isEmpty() && row.state == "APPLIED")
+                if (row.kind == "TASK_COMPLETION") require(row.period == "completion" && row.ordinal == 0)
+            }
             row
         }
     }
@@ -75,13 +78,17 @@ internal object RewardArchive {
         replace: Boolean,
         habits: Map<Long, Long>,
         schedules: Map<Long, Long>,
+        tasks: Map<Long, Long> = emptyMap(),
     ) {
         val dao = db.earnedRewardDao()
         if (replace) dao.deleteAll()
         if (array != null) {
             for (row in decode(array)) {
-                val mapped =
-                    (if (row.kind == "ROUTINE") schedules else habits)[row.sourceId] ?: continue
+                val mapped = when (row.kind) {
+                    "ROUTINE" -> schedules
+                    "TASK_COMPLETION" -> tasks
+                    else -> habits
+                }[row.sourceId] ?: continue
                 dao.insert(
                     row.copy(
                         id = if (replace) row.id else java.util.UUID.randomUUID().toString(),

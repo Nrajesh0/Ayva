@@ -44,13 +44,16 @@ object AppLogger {
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     private val ringBuffer = ArrayDeque<String>(MAX_RING_BUFFER_SIZE)
     private val ringBufferLock = Any()
+    private val diskLock = Any()
+    @Volatile private var generation = 0L
+    private data class LogEntry(val generation: Long, val text: String)
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
     @Volatile
     private var isRecordingEnabled: Boolean = false
 
-    private val logChannel = Channel<String>(
+    private val logChannel = Channel<LogEntry>(
         capacity = 1000,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
@@ -122,11 +125,7 @@ object AppLogger {
                 ringBuffer.pollFirst()
             }
             ringBuffer.addLast(logLine)
-        }
-
-        // If user enabled recording, send to background disk writer
-        if (isRecordingEnabled) {
-            logChannel.trySend(logLine)
+            if (isRecordingEnabled) logChannel.trySend(LogEntry(generation, logLine))
         }
     }
 
@@ -157,7 +156,9 @@ object AppLogger {
     private fun startDiskWriterWorker() {
         loggingScope.launch {
             for (line in logChannel) {
-                writeLineToDisk(line)
+                synchronized(diskLock) {
+                    if (line.generation == generation) writeLineToDisk(line.text)
+                }
             }
         }
     }
@@ -189,22 +190,21 @@ object AppLogger {
      * Synchronously flushes in-memory lines and pending items immediately to disk.
      * Called during uncaught exceptions right before the process dies.
      */
-    fun flushSync() {
-        val ctx = appContext ?: return
-        try {
-            val dir = File(ctx.filesDir, "diagnostics").apply { if (!exists()) mkdirs() }
-            val currentFile = File(dir, "app_events_current.log")
-
-            FileWriter(currentFile, true).use { writer ->
-                // Drain any pending channel messages
-                while (true) {
-                    val line = logChannel.tryReceive().getOrNull() ?: break
-                    writer.append(line).append("\n")
-                }
-                writer.flush()
-            }
-        } catch (_: Throwable) {
-            // Silently ignore
+    fun flushSync() = synchronized(diskLock) {
+        while (true) {
+            val line = logChannel.tryReceive().getOrNull() ?: break
+            if (line.generation == generation) writeLineToDisk(line.text)
         }
+    }
+
+    internal fun clearLogs(deleteFiles: () -> Unit) = synchronized(diskLock) {
+        synchronized(ringBufferLock) {
+            generation++
+            ringBuffer.clear()
+            while (logChannel.tryReceive().isSuccess) {
+                // Drop queued entries from before the clear.
+            }
+        }
+        deleteFiles()
     }
 }

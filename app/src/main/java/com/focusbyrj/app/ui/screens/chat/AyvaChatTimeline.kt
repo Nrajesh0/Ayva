@@ -1684,6 +1684,7 @@ fun ChatBubble(
                                 fontSizeSp = fontSizeSp,
                                 isLearnMoreSession = isLearnMoreSession,
                                 messageId = message.id,
+                                exposureTime = message.firstViewedTimestamp.takeIf { it > 1 } ?: message.timestamp,
                                 onLearnMoreClick = {
                                     onQueryClick?.invoke("/vocab learn_more")
                                 },

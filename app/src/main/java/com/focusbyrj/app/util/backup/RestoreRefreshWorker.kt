@@ -20,6 +20,7 @@ class RestoreRefreshWorker(context: Context, params: WorkerParameters) : Corouti
                 BubbleChatManager.reloadAfterRestore(app)
                 AptitudeManager.init(app)
                 DailyQuestManager.init(app)
+                CustomCategoryManager.init(app)
                 com.focusbyrj.app.service.DailySummaryReceiver.scheduleDailySummaries(app)
                 com.focusbyrj.app.service.AptitudeReminderReceiver.scheduleDrillReminders(app)
                 HabitAlarmScheduler.rescheduleAllHabits(app)

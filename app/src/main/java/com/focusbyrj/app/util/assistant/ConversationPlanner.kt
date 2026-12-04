@@ -196,13 +196,12 @@ internal object ConversationPlanner {
                 store.put(plan)
             }
             if (plan.reviewedRevision == plan.revision && plan.reviewProcess?.startsWith("$process:") == true && now - plan.reviewedAt in 0..900_000L && lower !in setOf("save", "save plan", "save this plan", "save the agreed tasks", "okay save the agreed tasks", "save these tasks")) {
-                val result = ConversationPlanCommitter.commit(context, plan, now, process)
-                state.undo = emptyList(); state.undoId = null
-                if (result.before.size == result.after.size) {
+                val result = ConversationPlanCommitter.commit(context, plan, now, process, undoId = UUID.randomUUID().toString())
+                state.undo = emptyList()
+                state.undoId = result.plan.savedUndoId
+                if (state.undoId != null) {
                     state.undo = result.after.mapIndexed { i, task -> JSONObject().put("kind", "task").put("before", result.before[i]?.let(TaskJson::encode) ?: JSONObject.NULL).put("after", TaskJson.encode(task)) }
-                    state.undoId = UUID.randomUUID().toString()
                 }
-                store.put(result.plan.copy(savedUndoId = state.undoId))
                 state.focusTasks(result.after.filterNot { it.isTrashed }.map { it.id })
                 val actions = state.undoId?.let { listOf(TalkAction.AskQuery("/ayva undo $it", "Undo")) }.orEmpty()
                 if (result.plan.trip != null) return reply("Saved **${result.plan.goal}** with ${result.plan.trip.items.size} checklist item(s) and subtasks." +

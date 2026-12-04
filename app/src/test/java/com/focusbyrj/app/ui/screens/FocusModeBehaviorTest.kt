@@ -74,6 +74,7 @@ class FocusModeBehaviorTest {
             .putLong("focus_end_elapsed_ms", SystemClock.elapsedRealtime() - 1).commit()
         FocusSessionManager.restore(context)
         assertFalse(FocusSessionManager.active.value)
+        assertEquals(60L, FocusSessionManager.remainingSeconds.value)
         assertEquals(NotificationManager.INTERRUPTION_FILTER_NONE, notifications.currentInterruptionFilter)
     }
 }

@@ -24,7 +24,19 @@ object AssistantActionExecutor {
         !context.getSharedPreferences("focus_prefs", Context.MODE_PRIVATE).getBoolean("isSessionActive", false) &&
             !(schedule.mode == "HARD" && schedule.isActiveAt())
 
-    suspend fun execute(context: Context, action: AssistantAction, expected: Map<String, String> = emptyMap()): AssistantActionResult = mutex.withLock {
+    suspend fun execute(context: Context, action: AssistantAction, expected: Map<String, String> = emptyMap()): AssistantActionResult =
+        execute(context, action, expected, reopenOnDueChange = false)
+
+    internal suspend fun rescheduleTask(context: Context, taskId: Long, dueDate: Long): AssistantActionResult =
+        execute(context, AssistantAction.EditTasks(listOf(taskId), TaskField.DUE, dueDate.toString()),
+            emptyMap(), reopenOnDueChange = true)
+
+    private suspend fun execute(
+        context: Context,
+        action: AssistantAction,
+        expected: Map<String, String>,
+        reopenOnDueChange: Boolean
+    ): AssistantActionResult = mutex.withLock {
         AssistantCapabilities.validate(action)
         val app = context.applicationContext as? FocusApplication ?: error("App database is unavailable")
         val dao = app.database.taskDao()
@@ -55,68 +67,87 @@ object AssistantActionExecutor {
                     else -> emptyList()
                 }.distinct()
                 require(ids.isNotEmpty() && ids.size <= 100) { "Choose between 1 and 100 tasks" }
-                val changes = mutableListOf<Triple<Task, Task, Task?>>()
-                app.database.withTransaction {
-                    val originals = ids.map { dao.getTaskById(it) ?: error("A selected task no longer exists") }
-                    for (original in originals) expected["task:${original.id}"]?.let { snapshot ->
-                        require(original == TaskJson.decode(JSONObject(snapshot))) { "A reviewed task changed before the write. Review it again" }
-                    }
-                    require(originals.none { it.isTrashed || it.deletedAt != null }) { "A selected task is in Trash; restore it before editing" }
-                    for (before in originals) {
-                        if (action is AssistantAction.CompleteTasks && before.isCompleted) continue
-                        require(!before.isCompleted || (action is AssistantAction.EditTasks && action.field == TaskField.REOPEN)) { "That task is already completed" }
-                        val after = when (action) {
-                            is AssistantAction.CompleteTasks -> before.copy(isCompleted = true, completedAt = now(), updatedAt = now(before.updatedAt))
-                            is AssistantAction.TrashTasks -> before.copy(isTrashed = true, trashedAt = now(), updatedAt = now(before.updatedAt))
-                            is AssistantAction.EditTasks -> {
-                                val updated = when (action.field) {
-                                    TaskField.TITLE -> { require(action.value.isNotBlank() && action.value.length <= 500); before.copy(title = action.value) }
-                                    TaskField.DUE -> before.copy(dueDate = if (action.value == "none") null else action.value.toLong().also { require(it > 0) })
-                                    TaskField.PRIORITY -> before.copy(isPriority = action.value.toBooleanStrict())
-                                    TaskField.PERSISTENT -> before.copy(isPersistent = action.value.toBooleanStrict())
-                                    TaskField.RECURRENCE -> before.copy(recurrence = RecurrencePattern.valueOf(action.value))
-                                    TaskField.DETAILS -> { require(action.value.length <= 10_000); before.copy(details = action.value) }
-                                    TaskField.CHECKLIST -> { require(ids.size == 1); before.copy(subtasksJson = AssistantChecklist.validate(before.subtasksJson, action.value)) }
-                                    TaskField.REOPEN -> before.copy(isCompleted = false, completedAt = null)
+                val changes = com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+                    val edits = mutableListOf<Pair<Task, Task>>()
+                    app.database.withTransaction {
+                        val originals = ids.map { dao.getTaskById(it) ?: error("A selected task no longer exists") }
+                        for (original in originals) expected["task:${original.id}"]?.let { snapshot ->
+                            require(original == TaskJson.decode(JSONObject(snapshot))) { "A reviewed task changed before the write. Review it again" }
+                        }
+                        require(originals.none { it.isTrashed || it.deletedAt != null }) { "A selected task is in Trash; restore it before editing" }
+                        for (before in originals) {
+                            if (action is AssistantAction.CompleteTasks && before.isCompleted) continue
+                            require(!before.isCompleted || (action is AssistantAction.EditTasks &&
+                                (action.field == TaskField.REOPEN || reopenOnDueChange && action.field == TaskField.DUE))
+                            ) { "That task is already completed" }
+                            val after = when (action) {
+                                is AssistantAction.CompleteTasks -> before.copy(isCompleted = true, completedAt = now(), updatedAt = now(before.updatedAt))
+                                is AssistantAction.TrashTasks -> before.copy(isTrashed = true, trashedAt = now(), updatedAt = now(before.updatedAt))
+                                is AssistantAction.EditTasks -> {
+                                    val updated = when (action.field) {
+                                        TaskField.TITLE -> { require(action.value.isNotBlank() && action.value.length <= 500); before.copy(title = action.value) }
+                                        TaskField.DUE -> {
+                                            val date = if (action.value == "none") null else action.value.toLong().also { require(it > 0) }
+                                            before.copy(
+                                                dueDate = date,
+                                                isCompleted = before.isCompleted && !reopenOnDueChange,
+                                                completedAt = before.completedAt.takeUnless { reopenOnDueChange }
+                                            )
+                                        }
+                                        TaskField.PRIORITY -> before.copy(isPriority = action.value.toBooleanStrict())
+                                        TaskField.PERSISTENT -> before.copy(isPersistent = action.value.toBooleanStrict())
+                                        TaskField.RECURRENCE -> before.copy(recurrence = RecurrencePattern.valueOf(action.value))
+                                        TaskField.DETAILS -> { require(action.value.length <= 10_000); before.copy(details = action.value) }
+                                        TaskField.CHECKLIST -> { require(ids.size == 1); before.copy(subtasksJson = AssistantChecklist.validate(before.subtasksJson, action.value)) }
+                                        TaskField.REOPEN -> before.copy(isCompleted = false, completedAt = null)
+                                    }
+                                    updated.copy(updatedAt = now(before.updatedAt))
                                 }
-                                updated.copy(updatedAt = now(before.updatedAt))
+                                else -> error("Unsupported task operation")
                             }
-                            else -> error("Unsupported task operation")
+                            if (action is AssistantAction.CompleteTasks) com.focusbyrj.app.data.TaskCompletionRules.validate(after, if (action.overrideDependencies) null else dao.getAllTasksList().map { if (it.id in ids) it.copy(isCompleted = true) else it })
+                            require(after.planning?.availableFrom == null || after.dueDate == null || after.planning!!.availableFrom!! <= after.dueDate!!) { "Start showing must be on or before the due date" }
+                            edits.add(before to after)
                         }
-                        if (action is AssistantAction.CompleteTasks) com.focusbyrj.app.data.TaskCompletionRules.validate(after, if (action.overrideDependencies) null else dao.getAllTasksList().map { if (it.id in ids) it.copy(isCompleted = true) else it })
-                        require(after.planning?.availableFrom == null || after.dueDate == null || after.planning!!.availableFrom!! <= after.dueDate!!) { "Start showing must be on or before the due date" }
-                        var recurring: Task? = null
-                        if (action is AssistantAction.CompleteTasks && before.recurrence != RecurrencePattern.NONE) {
-                            val next = TaskReminderHelper.generateNextRecurringTask(after)
-                            recurring = next.copy(id = dao.insertTask(next))
+                        if (action is AssistantAction.TrashTasks) {
+                            require(dao.getAllTasksList().none { it.id !in ids && !it.isTrashed && it.planning?.prerequisiteTaskIds.orEmpty().any { id -> id in ids } }) { "Other tasks depend on this selection. Remove their Waiting for links before deleting." }
+                            try {
+                                com.focusbyrj.app.util.backup.TaskRecoveryStore.write(context, edits)
+                            } catch (error: Exception) {
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                throw IllegalStateException("Couldn't create the task recovery snapshot; tasks have not been moved to Trash", error)
+                            }
                         }
-                        changes.add(Triple(before, after, recurring))
+                        edits.forEach { (before, after) ->
+                            if (action is AssistantAction.EditTasks) {
+                                dao.updateTaskChecked(after, expectedUpdatedAt = before.updatedAt)
+                            } else dao.updateTask(after)
+                            if (before.isCompleted != after.isCompleted) {
+                                RewardDelivery.enqueueTaskChange(app, after, earnReward = action is AssistantAction.CompleteTasks)
+                            }
+                        }
+                        edits.map { (before, after) ->
+                            val recurring = if (action is AssistantAction.CompleteTasks && before.recurrence != RecurrencePattern.NONE) {
+                                var next = TaskReminderHelper.generateNextRecurringTask(after)
+                                val planning = next.planning
+                                if (planning != null && planning.workSessions.isNotEmpty()) {
+                                    val occupied = dao.getAllTasksList().filterNot { it.isCompleted || it.isTrashed || it.deletedAt != null }
+                                        .flatMap { it.planning?.workSessions.orEmpty() }
+                                    if (planning.workSessions.any { session -> occupied.any { session.start < it.end && it.start < session.end } }) {
+                                        next = next.copy(planningJson = planning.withSessions(emptyList()).json())
+                                    }
+                                }
+                                next.copy(id = dao.insertTaskChecked(next))
+                            } else null
+                            Triple(before, after, recurring)
+                        }
+                    }.also { stored ->
+                        if (action is AssistantAction.CompleteTasks || stored.any { (before, after) -> before.isCompleted != after.isCompleted })
+                            RewardDelivery.deliverTaskChanges(app)
+                        for ((_, after, recurring) in stored) {
+                            refresh(after); recurring?.let { refresh(it) }
+                        }
                     }
-                    if (action is AssistantAction.TrashTasks) {
-                        require(dao.getAllTasksList().none { it.id !in ids && !it.isTrashed && it.planning?.prerequisiteTaskIds.orEmpty().any { id -> id in ids } }) { "Other tasks depend on this selection. Remove their Waiting for links before deleting." }
-                        try {
-                            com.focusbyrj.app.util.backup.TaskRecoveryStore.write(context, changes.map { it.first to it.second })
-                        } catch (error: Exception) {
-                            if (error is kotlinx.coroutines.CancellationException) throw error
-                            throw IllegalStateException("Couldn't create the task recovery snapshot; tasks have not been moved to Trash", error)
-                        }
-                    }
-                    changes.forEach { dao.updateTask(it.second) }
-                }
-                for ((before, after, recurring) in changes) {
-                    if (action is AssistantAction.CompleteTasks) {
-                        CompletedTaskHistoryManager.recordCompletedTask(context, after, after.completedAt!!)
-                        // Reopening/undoing a task cannot farm an additional completion reward.
-                        val prefs = context.getSharedPreferences("ayva_action_receipts", Context.MODE_PRIVATE)
-                        val rewarded = prefs.getStringSet("rewarded_tasks", emptySet()).orEmpty().toMutableSet()
-                        if (rewarded.add(before.id.toString())) {
-                            check(prefs.edit().putStringSet("rewarded_tasks", rewarded).commit())
-                            FocusEconomyManager.completeTaskReward(before.title, before.isPriority, before.type)
-                        }
-                    } else if (before.isCompleted && !after.isCompleted) {
-                        CompletedTaskHistoryManager.removeCompletedTasks(context, setOf(before.id))
-                    }
-                    refresh(after); recurring?.let { refresh(it) }
                 }
                 if (changes.isEmpty()) return@withLock AssistantActionResult("That task is already completed. I haven't awarded another reward.", ids.singleOrNull(), changed = false)
                 val selected = changes.first().second
@@ -168,7 +199,7 @@ object AssistantActionExecutor {
                 val inverse = JSONObject().put("kind", "habit").put("id", habit.id).put("date", date).put("before", old).put("after", log.completedCount)
                 AssistantActionResult("Logged **${habit.title}** — ${log.completedCount}/${log.targetCount} today${if (log.completedCount >= log.targetCount) "; daily target reached" else ""}.$deliveryNotice", habitId = habit.id, undo = listOf(inverse))
             }
-            is AssistantAction.EditHabit -> {
+            is AssistantAction.EditHabit -> com.focusbyrj.app.util.backup.MaintenanceGate.shared {
                 val updated = app.database.withTransaction {
                     val habit = app.database.habitDao().getHabitById(action.id) ?: error("That habit no longer exists")
                     require(habit == action.expected && habit.id == action.expected.id) { "That habit changed. Please review the edit again" }
@@ -238,6 +269,10 @@ object AssistantActionExecutor {
     }
 
     suspend fun undo(context: Context, records: List<JSONObject>): String = mutex.withLock {
+        com.focusbyrj.app.util.backup.MaintenanceGate.shared { undoAdmitted(context, records) }
+    }
+
+    private suspend fun undoAdmitted(context: Context, records: List<JSONObject>): String {
         require(records.isNotEmpty()) { "There's nothing to undo" }
         val app = context.applicationContext as FocusApplication
         val tasks = records.filter { it.getString("kind") == "task" }
@@ -256,7 +291,8 @@ object AssistantActionExecutor {
                 val restored = if (record.isNull("before")) after.copy(isTrashed = true, trashedAt = System.currentTimeMillis(), updatedAt = maxOf(System.currentTimeMillis(), after.updatedAt + 1))
                     else TaskJson.decode(record.getJSONObject("before")).copy(updatedAt = maxOf(System.currentTimeMillis(), after.updatedAt + 1))
                 app.database.taskDao().updateTask(restored)
-                if (after.isCompleted && !restored.isCompleted) CompletedTaskHistoryManager.removeCompletedTasks(context, setOf(after.id))
+                if (after.isCompleted != restored.isCompleted)
+                    RewardDelivery.enqueueTaskChange(app, restored)
                 TaskReminderHelper.cancelReminder(context, after)
                 if (!restored.isCompleted && !restored.isTrashed) TaskReminderHelper.scheduleReminder(context, restored)
                 if (record.has("recurring")) {
@@ -266,6 +302,7 @@ object AssistantActionExecutor {
                 }
             }
         }
+        if (tasks.isNotEmpty()) RewardDelivery.deliverTaskChanges(app)
         for (record in records.filter { it.getString("kind") != "task" }.asReversed()) {
             when (record.getString("kind")) {
                 "routine_edit", "app_rule", "app_rules", "vocab_bookmark" -> AssistantFeatureActions.undo(context, app, record)
@@ -300,7 +337,7 @@ object AssistantActionExecutor {
         }
         TodoWidgetProvider.updateAllWidgets(context)
         val kinds = records.map { it.getString("kind") }.toSet()
-        when (kinds.singleOrNull()) {
+        return when (kinds.singleOrNull()) {
             "pref" -> records.singleOrNull()?.let { record ->
                 val spec = AssistantPreferences.specs.first { it.key == record.getString("key") }
                 "Restored **${spec.title}** to **${AssistantPreferences.display(spec, record.getString("before"))}**."

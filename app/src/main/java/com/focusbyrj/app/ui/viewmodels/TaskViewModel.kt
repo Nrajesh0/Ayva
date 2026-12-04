@@ -78,32 +78,31 @@ class TaskViewModel(private val repository: TaskRepository, application: Applica
         if (!_saving.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                val stored =
-                    try {
-                        if (creating) task.copy(id = repository.insertTask(task))
-                        else
-                            task
-                                .copy(
-                                    updatedAt =
-                                        maxOf(System.currentTimeMillis(), task.updatedAt + 1)
-                                )
+                val refreshFailed = try {
+                    MaintenanceGate.shared {
+                        val stored = if (creating) task.copy(id = repository.insertTask(task)) else {
+                            task.copy(updatedAt = maxOf(System.currentTimeMillis(), task.updatedAt + 1))
                                 .also { repository.updateTask(it, task.updatedAt) }
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        message(error.message ?: "Couldn't save task; draft retained")
-                        return@launch
+                        }
+                        try {
+                            TaskReminderHelper.scheduleReminder(getApplication(), stored)
+                            TodoWidgetProvider.updateAllWidgets(getApplication())
+                            false
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            true
+                        }
                     }
-                onStored()
-                try {
-                    TaskReminderHelper.scheduleReminder(getApplication(), stored)
-                    TodoWidgetProvider.updateAllWidgets(getApplication())
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    message(
-                        "Task saved. Reminder or widget refresh failed; check reminder access in Settings."
-                    )
+                } catch (error: Exception) {
+                    message(error.message ?: "Couldn't save task; draft retained")
+                    return@launch
+                }
+                onStored()
+                if (refreshFailed) {
+                    message("Task saved. Reminder or widget refresh failed; check reminder access in Settings.")
                 }
             } finally {
                 _saving.value = false
@@ -206,12 +205,20 @@ class TaskViewModel(private val repository: TaskRepository, application: Applica
     }
 
     fun restoreTask(task: Task) {
+        val generation = NotesStorageVersion.current()
         viewModelScope.launch {
-            repository.restoreFromTrash(task.id)
-            if (!task.isCompleted) {
-                TaskReminderHelper.scheduleReminder(getApplication(), task.copy(isTrashed = false))
+            try {
+                MaintenanceGate.shared {
+                    check(generation == NotesStorageVersion.current()) { "Tasks were restored. Review Trash again." }
+                    repository.restoreFromTrash(task.id)
+                    repository.getTaskById(task.id)?.let { TaskReminderHelper.scheduleReminder(getApplication(), it) }
+                    TodoWidgetProvider.updateAllWidgets(getApplication())
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(error.message ?: "Could not restore this task.")
             }
-            TodoWidgetProvider.updateAllWidgets(getApplication())
         }
     }
 
@@ -219,11 +226,15 @@ class TaskViewModel(private val repository: TaskRepository, application: Applica
         deleteTask(task)
     }
 
+    private val togglingTasks = mutableSetOf<Long>()
+
     fun toggleTaskCompletion(task: Task, overrideDependencies: Boolean = false) {
+        if (!togglingTasks.add(task.id)) return
         TaskReminderHelper.toggleTaskById(
             getApplication(),
             task.id,
             overrideDependencies = overrideDependencies,
+            onDone = { togglingTasks.remove(task.id) },
         )
     }
 

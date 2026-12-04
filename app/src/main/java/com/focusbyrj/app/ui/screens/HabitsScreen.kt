@@ -1220,20 +1220,22 @@ private fun HabitEditorBottomSheetContent(
     onReset: () -> Unit
 ) {
     val context = LocalContext.current
-    val draftStore = com.focusbyrj.app.ui.components.rememberEditorDraft("habit:${habit?.id ?: 0}:${habit?.hashCode() ?: 0}")
+    val draftKey = habit?.let { "habit:${it.id}:${it.createdAt}" } ?: "habit:0:0"
+    val legacyKey = habit?.let { "habit:${it.id}:${it.hashCode()}" }
+    val draftStore = com.focusbyrj.app.ui.components.rememberEditorDraft(draftKey, previousKeys = listOfNotNull(legacyKey))
     val restored = remember(draftStore) { draftStore.read() }
-    var title by remember(habit) { mutableStateOf(restored.optString("title", habit?.title ?: "")) }
-    var description by remember(habit) { mutableStateOf(restored.optString("description", habit?.description ?: "")) }
-    var iconEmoji by remember(habit) { mutableStateOf(restored.optString("iconEmoji", habit?.iconEmoji ?: "🥤")) }
-    var colorHex by remember(habit) { mutableStateOf(restored.optString("colorHex", habit?.colorHex ?: "#0284C7")) }
-    var type by remember(habit) { mutableStateOf(runCatching { HabitType.valueOf(restored.getString("type")) }.getOrDefault(habit?.type ?: HabitType.INTERVAL_WINDOW)) }
-    var frequency by remember(habit) { mutableStateOf(com.focusbyrj.app.data.HabitFrequency.read(restored.optString("frequencyJson", habit?.frequencyJson.orEmpty()))) }
-    var targetPerDay by remember(habit) { mutableIntStateOf(restored.optInt("targetPerDay", habit?.targetPerDay ?: 6)) }
+    var title by remember(draftStore) { mutableStateOf(restored.optString("title", habit?.title ?: "")) }
+    var description by remember(draftStore) { mutableStateOf(restored.optString("description", habit?.description ?: "")) }
+    var iconEmoji by remember(draftStore) { mutableStateOf(restored.optString("iconEmoji", habit?.iconEmoji ?: "🥤")) }
+    var colorHex by remember(draftStore) { mutableStateOf(restored.optString("colorHex", habit?.colorHex ?: "#0284C7")) }
+    var type by remember(draftStore) { mutableStateOf(runCatching { HabitType.valueOf(restored.getString("type")) }.getOrDefault(habit?.type ?: HabitType.INTERVAL_WINDOW)) }
+    var frequency by remember(draftStore) { mutableStateOf(com.focusbyrj.app.data.HabitFrequency.read(restored.optString("frequencyJson", habit?.frequencyJson.orEmpty()))) }
+    var targetPerDay by remember(draftStore) { mutableIntStateOf(restored.optInt("targetPerDay", habit?.targetPerDay ?: 6)) }
 
-    var windowStartHour by remember(habit) { mutableIntStateOf(restored.optInt("windowStartHour", habit?.windowStartHour ?: 8)) }
-    var windowStartMinute by remember(habit) { mutableIntStateOf(restored.optInt("windowStartMinute", habit?.windowStartMinute ?: 0)) }
-    var windowEndHour by remember(habit) { mutableIntStateOf(restored.optInt("windowEndHour", habit?.windowEndHour ?: 20)) }
-    var windowEndMinute by remember(habit) { mutableIntStateOf(restored.optInt("windowEndMinute", habit?.windowEndMinute ?: 0)) }
+    var windowStartHour by remember(draftStore) { mutableIntStateOf(restored.optInt("windowStartHour", habit?.windowStartHour ?: 8)) }
+    var windowStartMinute by remember(draftStore) { mutableIntStateOf(restored.optInt("windowStartMinute", habit?.windowStartMinute ?: 0)) }
+    var windowEndHour by remember(draftStore) { mutableIntStateOf(restored.optInt("windowEndHour", habit?.windowEndHour ?: 20)) }
+    var windowEndMinute by remember(draftStore) { mutableIntStateOf(restored.optInt("windowEndMinute", habit?.windowEndMinute ?: 0)) }
 
     val activeWindowMinutes by remember {
         derivedStateOf {
@@ -1246,11 +1248,11 @@ private fun HabitEditorBottomSheetContent(
     val initialIntervalMins = habit?.let { it.intervalHours * 60 + it.intervalMinutes }
         ?: ((if (20 > 8) (20 - 8) * 60 else 12 * 60) / 6) // default 120m = 2h
 
-    var intervalHours by remember(habit) { mutableIntStateOf(restored.optInt("intervalHours", initialIntervalMins / 60)) }
-    var intervalMinutes by remember(habit) { mutableIntStateOf(restored.optInt("intervalMinutes", initialIntervalMins % 60)) }
+    var intervalHours by remember(draftStore) { mutableIntStateOf(restored.optInt("intervalHours", initialIntervalMins / 60)) }
+    var intervalMinutes by remember(draftStore) { mutableIntStateOf(restored.optInt("intervalMinutes", initialIntervalMins % 60)) }
 
-    var fixedHour by remember(habit) { mutableIntStateOf(restored.optInt("fixedHour", habit?.fixedReminderHour ?: 9)) }
-    var fixedMinute by remember(habit) { mutableIntStateOf(restored.optInt("fixedMinute", habit?.fixedReminderMinute ?: 0)) }
+    var fixedHour by remember(draftStore) { mutableIntStateOf(restored.optInt("fixedHour", habit?.fixedReminderHour ?: 9)) }
+    var fixedMinute by remember(draftStore) { mutableIntStateOf(restored.optInt("fixedMinute", habit?.fixedReminderMinute ?: 0)) }
 
     fun autoSplitInterval(target: Int) {
         val step = com.focusbyrj.app.data.HabitIntervalRules.intervalForTarget(activeWindowMinutes, target)
