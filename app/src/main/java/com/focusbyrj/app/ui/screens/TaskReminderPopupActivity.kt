@@ -154,6 +154,8 @@ class TaskReminderPopupActivity : ComponentActivity() {
         val initialRecurrence = kotlin.runCatching { RecurrencePattern.valueOf(initialRecurrenceStr.trim().uppercase(java.util.Locale.ROOT)) }.getOrDefault(RecurrencePattern.NONE)
 
         val version = ++presentation
+        var savingTask = false
+        val closeAfterSave = { if (version == presentation) finish() }
         setContent {
             androidx.compose.runtime.key(version) {
             FocusByRjTheme {
@@ -168,12 +170,18 @@ class TaskReminderPopupActivity : ComponentActivity() {
                     openRescheduleInitially = openRescheduleInitially,
                     onDismiss = { finish() },
                     onComplete = {
-                        TaskReminderHelper.completeTask(applicationContext, taskId)
-                        finish()
+                        if (!savingTask) {
+                            savingTask = true
+                            TaskReminderHelper.completeTask(applicationContext, taskId, onSuccess = closeAfterSave,
+                                onDone = { savingTask = false })
+                        }
                     },
                     onReschedule = { newDueDate ->
-                        TaskReminderHelper.rescheduleTask(applicationContext, taskId, newDueDate)
-                        finish()
+                        if (!savingTask) {
+                            savingTask = true
+                            TaskReminderHelper.rescheduleTask(applicationContext, taskId, newDueDate,
+                                onSuccess = closeAfterSave, onDone = { savingTask = false })
+                        }
                     },
                     onIgnore = {
                         TaskReminderHelper.ignoreTask(applicationContext, taskId)

@@ -17,6 +17,7 @@ import com.focusbyrj.app.service.TaskReminderReceiver
 import com.focusbyrj.app.widget.TodoWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,7 +172,7 @@ object TaskReminderHelper {
         }
     }
 
-    fun completeTask(context: Context, taskId: Long, onDone: (() -> Unit)? = null) {
+    fun completeTask(context: Context, taskId: Long, onSuccess: (() -> Unit)? = null, onDone: (() -> Unit)? = null) {
         val app = context.applicationContext as? FocusApplication ?: run {
             onDone?.invoke()
             return
@@ -182,13 +183,14 @@ object TaskReminderHelper {
                     com.focusbyrj.app.util.assistant.AssistantAction.CompleteTasks(listOf(taskId)))
                 cancelReminderById(context, taskId)
                 com.focusbyrj.app.service.TaskReminderOverlayManager.dismissTask(taskId, context)
+                if (onSuccess != null) withContext(Dispatchers.Main) { runCatching { onSuccess() } }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.e("TaskReminderHelper", "Couldn't complete task", e)
                 withContext(Dispatchers.Main) { android.widget.Toast.makeText(context, e.message, android.widget.Toast.LENGTH_LONG).show() }
             } finally {
                 if (onDone != null) {
-                    withContext(Dispatchers.Main) {
+                    withContext(NonCancellable + Dispatchers.Main) {
                         kotlin.runCatching { onDone.invoke() }
                     }
                 }
@@ -196,7 +198,7 @@ object TaskReminderHelper {
         }
     }
 
-    fun rescheduleTask(context: Context, taskId: Long, newDueDate: Long, onDone: (() -> Unit)? = null) {
+    fun rescheduleTask(context: Context, taskId: Long, newDueDate: Long, onSuccess: (() -> Unit)? = null, onDone: (() -> Unit)? = null) {
         val app = context.applicationContext as? FocusApplication ?: run {
             onDone?.invoke()
             return
@@ -204,6 +206,7 @@ object TaskReminderHelper {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 com.focusbyrj.app.util.assistant.AssistantActionExecutor.rescheduleTask(context, taskId, newDueDate)
+                if (onSuccess != null) withContext(Dispatchers.Main) { runCatching { onSuccess() } }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.e("TaskReminderHelper", "Couldn't reschedule task", e)
@@ -212,7 +215,7 @@ object TaskReminderHelper {
                 }
             } finally {
                 if (onDone != null) {
-                    withContext(Dispatchers.Main) {
+                    withContext(NonCancellable + Dispatchers.Main) {
                         kotlin.runCatching { onDone.invoke() }
                     }
                 }

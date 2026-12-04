@@ -27,7 +27,6 @@ internal class ConversationPlanStore(private val context: Context) {
         }
     }
     private val file = File(context.filesDir, "ayva_plan_workspaces.enc")
-    private var data = synchronized(fileLock) { readDocument() }
 
     private fun readDocument(): JSONObject = if (file.exists() || File(file.path + ".bak").exists()) {
         require(maxOf(file.length(), File(file.path + ".bak").length()) <= 2_000_000) {
@@ -36,31 +35,33 @@ internal class ConversationPlanStore(private val context: Context) {
         JSONObject(EncryptedSnapshotFile.read(file)).also { require(it.getInt("version") == 1) }
     } else JSONObject().put("version", 1).put("plans", JSONArray())
 
-    fun all(): List<PlanWorkspace> = data.getJSONArray("plans").let { a ->
+    private fun plans(document: JSONObject): List<PlanWorkspace> = document.getJSONArray("plans").let { a ->
         require(a.length() <= 10); (0 until a.length()).map { PlanWorkspace.read(a.getJSONObject(it)) }
     }
-    fun active(): PlanWorkspace? = all().find { it.id == data.optString("active") && !it.archived }
-    fun document(): JSONObject = JSONObject(data.toString())
+    fun all(): List<PlanWorkspace> = plans(document())
+    fun active(): PlanWorkspace? {
+        val data = document()
+        return plans(data).find { it.id == data.optString("active") && !it.archived }
+    }
+    fun document(): JSONObject = synchronized(fileLock) { readDocument() }
     fun replaceDocument(document: JSONObject) = writeLocked {
         validateDocument(document)
         val text = document.toString()
         require(text.toByteArray(Charsets.UTF_8).size <= 2_000_000)
         EncryptedSnapshotFile.write(file, text)
-        data = JSONObject(text)
     }
     fun put(plan: PlanWorkspace, reviewed: PlanWorkspace? = null) = writeLocked {
         plan.validate()
-        data = readDocument()
-        val existing = all()
+        val data = readDocument()
+        val existing = plans(data)
         if (reviewed != null) checkReview(reviewed, existing)
         require(existing.size < 10 || existing.any { it.id == plan.id }) { "You have ten saved plan workspaces. Discard an unused workspace before starting another." }
         val published = PlanChangeTrail.record(existing.singleOrNull { it.id == plan.id }, plan)
         data.put("plans", JSONArray((existing.filterNot { it.id == plan.id } + published).map { it.json() })).put("active", plan.id)
-        persist()
+        persist(data)
     }
     fun checkReview(reviewed: PlanWorkspace) = synchronized(fileLock) {
-        data = readDocument()
-        checkReview(reviewed, all())
+        checkReview(reviewed, plans(readDocument()))
     }
 
     private fun checkReview(reviewed: PlanWorkspace, plans: List<PlanWorkspace>) {
@@ -74,26 +75,26 @@ internal class ConversationPlanStore(private val context: Context) {
 
     fun putTogether(active: PlanWorkspace, additional: PlanWorkspace) = writeLocked {
         active.validate(); additional.validate()
-        data = readDocument()
-        val before = all()
+        val data = readDocument()
+        val before = plans(data)
         val observed = PlanChangeTrail.record(before.singleOrNull { it.id == active.id }, active)
         val plans = before.filterNot { it.id in setOf(active.id, additional.id) } + observed + additional
         require(plans.size <= 10) { "Discard an unused draft before splitting another plan" }
-        replaceDocument(document().put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
+        replaceDocument(data.put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
     }
     fun replaceAndRemove(active: PlanWorkspace, removedId: String) = writeLocked {
         active.validate()
-        data = readDocument()
-        val before = all()
+        val data = readDocument()
+        val before = plans(data)
         val observed = PlanChangeTrail.record(before.singleOrNull { it.id == active.id }, active)
         val plans = before.filterNot { it.id == removedId || it.id == active.id } + observed
-        replaceDocument(document().put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
+        replaceDocument(data.put("plans", JSONArray(plans.map { it.json() })).put("active", active.id))
     }
     fun remove(id: String) = writeLocked {
-        data = readDocument()
-        data.put("plans", JSONArray(all().filterNot { it.id == id }.map { it.json() }))
+        val data = readDocument()
+        data.put("plans", JSONArray(plans(data).filterNot { it.id == id }.map { it.json() }))
         if (data.optString("active") == id) data.remove("active")
-        persist()
+        persist(data)
     }
     fun clear() { clearAll(context) }
     /** Keep the proposal editable after its canonical writes are undone. */
@@ -119,9 +120,9 @@ internal class ConversationPlanStore(private val context: Context) {
         put(owner.copy(revision = owner.revision + 1, steps = steps, removed = removed, savedRevision = null, savedUndoId = null,
             previousDraft = null, reviewedRevision = null, reviewedAt = 0, reviewProcess = null))
     }
-    private fun persist() {
+    private fun persist(data: JSONObject) {
         while (data.toString().toByteArray().size > 2_000_000) {
-            val plans = all()
+            val plans = plans(data)
             val candidate = plans.firstOrNull { it.undoDrafts.isNotEmpty() || it.redoDrafts.isNotEmpty() || it.previousDraft != null }
                 ?: error("Plan storage is too large; discard an unused workspace")
             val trimmed = candidate.copy(undoDrafts = candidate.undoDrafts.drop(1), redoDrafts = candidate.redoDrafts.drop(1), previousDraft = null)

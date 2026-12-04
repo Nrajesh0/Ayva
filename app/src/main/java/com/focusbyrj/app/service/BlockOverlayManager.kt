@@ -22,12 +22,18 @@ import android.widget.TextView
 import com.focusbyrj.app.ui.screens.BlockActivity
 import com.focusbyrj.app.util.FocusQuotes
 import com.focusbyrj.app.util.TemporaryUnlockManager
+import com.focusbyrj.app.util.backup.MaintenanceGate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 object BlockOverlayManager {
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
     private var currentPackageName: String? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val accounting = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var timeLeft = 10
     private var countdownRunnable: Runnable? = null
     @Volatile var isShowing = false
@@ -41,7 +47,16 @@ object BlockOverlayManager {
 
         if (isShowing && currentPackageName == packageName) return
 
-        com.focusbyrj.app.util.FocusStatsManager.addInterception(context)
+        val app = context.applicationContext
+        accounting.launch {
+            try {
+                MaintenanceGate.shared { com.focusbyrj.app.util.FocusStatsManager.addInterception(app) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("BlockOverlayManager", "Could not record focus interception", error)
+            }
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
             val success = tryShowOverlay(context, packageName, quote, mode)
@@ -380,9 +395,8 @@ object BlockOverlayManager {
                                 }
                                 setPadding(32, 22, 32, 22)
                                 setOnClickListener {
-                                    com.focusbyrj.app.util.FocusEconomyManager.applySoftUnlockPenalty()
-                                    TemporaryUnlockManager.grantUnlock(context, packageName, unlockMins)
-                                    hideOverlay(context)
+                                    if (TemporaryUnlockManager.grantSoftUnlock(context, packageName, unlockMins))
+                                        hideOverlay(context)
                                 }
                             }
                             dynamicActionLayout.addView(openBtn, LinearLayout.LayoutParams(

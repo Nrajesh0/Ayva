@@ -215,7 +215,7 @@ class NoteRepository(
                     else -> return SaveResult.Corrupt("This note could not be decrypted. Its saved data was kept.")
                 }
             } else existing.copy(isArchived = false, isPinned = false)
-            val saved = noteDao.compareAndSave(moved, existing.updatedAt)
+            val saved = noteDao.compareAndSave(moved, existing.updatedAt, vaultKey)
                 ?: return SaveResult.Conflict("This note changed while moving it. Refresh and try again.")
             SaveResult.Saved(saved.id, saved.updatedAt)
         } catch (error: kotlinx.coroutines.CancellationException) {

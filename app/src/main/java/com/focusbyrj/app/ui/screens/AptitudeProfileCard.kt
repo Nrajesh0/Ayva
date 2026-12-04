@@ -286,11 +286,13 @@ fun AptitudeProfileCard() {
                     if (profile.streakFreezesCount < 3) {
                         Button(
                             onClick = {
-                                val success = AptitudeManager.buyStreakFreeze(1000)
-                                if (success) {
+                                val success = com.focusbyrj.app.ui.components.runUserDataWrite(context) {
+                                    AptitudeManager.buyStreakFreeze(1000)
+                                }
+                                if (success == true) {
                                     GamificationHaptics.playCelebration(context)
                                     Toast.makeText(context, "🛡️ Streak Freeze Equipped!", Toast.LENGTH_SHORT).show()
-                                } else {
+                                } else if (success == false) {
                                     Toast.makeText(context, "Need 1,000 Gold to equip shield", Toast.LENGTH_SHORT).show()
                                 }
                             },

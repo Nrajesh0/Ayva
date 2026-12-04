@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -102,6 +103,8 @@ object BubbleChatManager {
     const val ACTION_MESSAGES_CHANGED = "com.focusbyrj.app.CHAT_MESSAGES_CHANGED"
 
     private val scope = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
+    private val persistenceRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val persistenceRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val _unreadCountFlow = MutableStateFlow(0)
     val unreadCountFlow: StateFlow<Int> = _unreadCountFlow.asStateFlow()
@@ -241,23 +244,42 @@ object BubbleChatManager {
         }
     }
 
+    private suspend fun flush(app: Context) =
+        com.focusbyrj.app.util.backup.MaintenanceGate.shared {
+            persistenceMutex.withLock {
+                loadLocked(app)
+                persistLocked(app)
+            }
+        }
+
     private fun persist(context: Context) {
         val app = context.applicationContext
+        persistenceRequested.set(true)
+        if (!persistenceRunning.compareAndSet(false, true)) return
         scope.launch {
-            repeat(3) { attempt ->
-                // Suspend during maintenance rather than poll or let a write escape
-                // the restore interval. Retain dirty memory if a disk error persists.
-                com.focusbyrj.app.util.backup.MaintenanceGate.busy.first { !it }
-                try {
-                    persistenceMutex.withLock { loadLocked(app); persistLocked(app) }
-                    return@launch
-                } catch (error: Exception) {
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    if (attempt == 2) {
-                        android.util.Log.e("BubbleChatManager", "Chat changes remain pending for retry", error)
-                        if (!isInitialized) initLatch.set(false)
-                    } else delay(250L * (attempt + 1))
+            var retryDelay = 250L
+            try {
+                while (persistenceRequested.getAndSet(false)) {
+                    try {
+                        val gate = com.focusbyrj.app.util.backup.MaintenanceGate
+                        gate.recoveryNeeded.first { !it }
+                        gate.busy.first { !it }
+                        flush(app)
+                        retryDelay = 250L
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (retryDelay == 250L) {
+                            android.util.Log.w("BubbleChatManager", "Chat changes retained in memory for retry", error)
+                        }
+                        persistenceRequested.set(true)
+                        delay(retryDelay)
+                        retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+                    }
                 }
+            } finally {
+                persistenceRunning.set(false)
+                if (isActive && persistenceRequested.get()) persist(app)
             }
         }
     }
@@ -265,7 +287,7 @@ object BubbleChatManager {
     suspend fun awaitInitialized(context: Context): Boolean = withContext(Dispatchers.IO) {
         try {
             com.focusbyrj.app.util.backup.MaintenanceGate.busy.first { !it }
-            persistenceMutex.withLock { loadLocked(context.applicationContext); persistLocked(context.applicationContext) }
+            flush(context.applicationContext)
             true
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error

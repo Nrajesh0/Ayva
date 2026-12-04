@@ -136,9 +136,7 @@ class BlockActivity : ComponentActivity() {
                     onUnlock = {
                         val unlockMins = getSharedPreferences("focus_prefs", Context.MODE_PRIVATE)
                             .getInt("soft_unlock_duration", 5)
-                        com.focusbyrj.app.util.FocusEconomyManager.applySoftUnlockPenalty()
-                        TemporaryUnlockManager.grantUnlock(this, packageName, unlockMins)
-                        finish()
+                        if (TemporaryUnlockManager.grantSoftUnlock(this, packageName, unlockMins)) finish()
                     }
                 )
             }

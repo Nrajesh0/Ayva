@@ -317,6 +317,7 @@ fun HabitsScreen(
 
     // Streak Freeze Vault Dialog
     if (showFreezeDialog) {
+        val context = LocalContext.current
         AlertDialog(
             onDismissRequest = { showFreezeDialog = false },
             shape = RoundedCornerShape(28.dp),
@@ -396,8 +397,10 @@ fun HabitsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val success = FocusEconomyManager.buyStreakFreeze(150)
-                        if (success) {
+                        val success = com.focusbyrj.app.ui.components.runUserDataWrite(context) {
+                            FocusEconomyManager.buyStreakFreeze(150)
+                        }
+                        if (success == true) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
                     },

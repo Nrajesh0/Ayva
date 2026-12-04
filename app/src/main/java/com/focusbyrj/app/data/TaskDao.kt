@@ -55,6 +55,31 @@ interface TaskDao {
         require(expectedUpdatedAt == null || old.updatedAt == expectedUpdatedAt) { "This task changed while you were editing. Reopen it; your draft is retained." }
         val all = getAllTasksList()
         TaskPlanning.validateGraph(all.map { if (it.id == task.id) task else it })
+        validateTaskEdit(old, task, all, checkWork)
+        updateTask(task)
+    }
+
+    @Transaction
+    suspend fun updateTaskUndoChecked(tasks: List<Task>) {
+        if (tasks.isEmpty()) return
+        val before = getAllTasksList().associateBy { it.id }
+        val edits = tasks.associateBy { it.id }
+        require(edits.size == tasks.size && edits.keys.all(before::containsKey)) { "An undo target changed" }
+        val after = before.values.map { edits[it.id] ?: it }
+        TaskPlanning.validateGraph(after)
+        for (task in tasks) {
+            val old = before.getValue(task.id)
+            if (!old.isTrashed && task.isTrashed) {
+                require(after.none {
+                    !it.isTrashed && it.deletedAt == null &&
+                        (task.id in it.planning?.prerequisiteTaskIds.orEmpty() || it.planning?.parentTaskId == task.id)
+                }) { "Another task now depends on this item. Nothing was undone." }
+            } else validateTaskEdit(old, task, after, checkWork = false)
+        }
+        tasks.forEach { updateTask(it) }
+    }
+
+    private fun validateTaskEdit(old: Task, task: Task, all: List<Task>, checkWork: Boolean) {
         val planning = task.planning
         require(planning?.availableFrom == null || task.dueDate == null || planning.availableFrom <= task.dueDate) { "Start showing must be on or before the due date" }
         if (!old.isCompleted && task.isCompleted) TaskCompletionRules.validate(task, all)
@@ -86,7 +111,6 @@ interface TaskDao {
                 }
             }
         }
-        updateTask(task)
     }
 
     /** Insert an imported graph and rebind references only to rows from that import. */

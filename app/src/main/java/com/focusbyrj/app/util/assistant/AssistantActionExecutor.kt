@@ -20,9 +20,14 @@ data class AssistantActionResult(
 object AssistantActionExecutor {
     private val mutex = Mutex()
 
-    fun canDisableRoutine(context: Context, schedule: FocusSchedule): Boolean =
-        !context.getSharedPreferences("focus_prefs", Context.MODE_PRIVATE).getBoolean("isSessionActive", false) &&
-            !(schedule.mode == "HARD" && schedule.isActiveAt())
+    fun canDisableRoutine(context: Context, schedule: FocusSchedule): Boolean {
+        FocusSessionManager.refresh(context.applicationContext)
+        if (FocusSessionManager.active.value) return false
+        val now = java.util.Calendar.getInstance()
+        if (!schedule.isActiveAt(now)) return true
+        return !schedule.mode.equals("HARD", ignoreCase = true) &&
+            BlockingRules.routines(listOf(schedule), now).none { it.mode == "HARD" }
+    }
 
     suspend fun execute(context: Context, action: AssistantAction, expected: Map<String, String> = emptyMap()): AssistantActionResult =
         execute(context, action, expected, reopenOnDueChange = false)
@@ -277,30 +282,38 @@ object AssistantActionExecutor {
         val app = context.applicationContext as FocusApplication
         val tasks = records.filter { it.getString("kind") == "task" }
         // Validate every target before changing any row; never overwrite a newer edit.
-        app.database.withTransaction {
+        val changes = app.database.withTransaction {
+            val dao = app.database.taskDao()
             for (record in tasks) {
                 val after = TaskJson.decode(record.getJSONObject("after"))
-                require(app.database.taskDao().getTaskById(after.id) == after) { "That item changed since my action. I won't overwrite the newer version." }
+                require(dao.getTaskById(after.id) == after) { "That item changed since my action. I won't overwrite the newer version." }
                 if (record.has("recurring")) {
                     val recurring = TaskJson.decode(record.getJSONObject("recurring"))
-                    require(app.database.taskDao().getTaskById(recurring.id) == recurring) { "The next recurring task has changed; undo it from the task screen." }
+                    require(dao.getTaskById(recurring.id) == recurring) { "The next recurring task has changed; undo it from the task screen." }
                 }
             }
-            for (record in tasks.asReversed()) {
+            val now = System.currentTimeMillis()
+            val changes = tasks.asReversed().map { record ->
                 val after = TaskJson.decode(record.getJSONObject("after"))
-                val restored = if (record.isNull("before")) after.copy(isTrashed = true, trashedAt = System.currentTimeMillis(), updatedAt = maxOf(System.currentTimeMillis(), after.updatedAt + 1))
-                    else TaskJson.decode(record.getJSONObject("before")).copy(updatedAt = maxOf(System.currentTimeMillis(), after.updatedAt + 1))
-                app.database.taskDao().updateTask(restored)
+                val updatedAt = maxOf(now, after.updatedAt + 1)
+                val restored = if (record.isNull("before")) after.copy(isTrashed = true, trashedAt = now, updatedAt = updatedAt)
+                    else TaskJson.decode(record.getJSONObject("before")).copy(updatedAt = updatedAt)
+                val recurring = record.optJSONObject("recurring")?.let(TaskJson::decode)?.let {
+                    it.copy(isTrashed = true, trashedAt = now, updatedAt = maxOf(now, it.updatedAt + 1))
+                }
+                Triple(after, restored, recurring)
+            }
+            dao.updateTaskUndoChecked(changes.flatMap { (_, restored, recurring) -> listOfNotNull(restored, recurring) })
+            for ((after, restored, _) in changes) {
                 if (after.isCompleted != restored.isCompleted)
                     RewardDelivery.enqueueTaskChange(app, restored)
-                TaskReminderHelper.cancelReminder(context, after)
-                if (!restored.isCompleted && !restored.isTrashed) TaskReminderHelper.scheduleReminder(context, restored)
-                if (record.has("recurring")) {
-                    val recurring = TaskJson.decode(record.getJSONObject("recurring"))
-                    app.database.taskDao().updateTask(recurring.copy(isTrashed = true, trashedAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis()))
-                    TaskReminderHelper.cancelReminder(context, recurring)
-                }
             }
+            changes
+        }
+        for ((after, restored, recurring) in changes) {
+            TaskReminderHelper.cancelReminder(context, after)
+            if (!restored.isCompleted && !restored.isTrashed) TaskReminderHelper.scheduleReminder(context, restored)
+            recurring?.let { TaskReminderHelper.cancelReminder(context, it) }
         }
         if (tasks.isNotEmpty()) RewardDelivery.deliverTaskChanges(app)
         for (record in records.filter { it.getString("kind") != "task" }.asReversed()) {

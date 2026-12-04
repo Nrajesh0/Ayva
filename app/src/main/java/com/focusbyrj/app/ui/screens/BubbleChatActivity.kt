@@ -1751,8 +1751,10 @@ fun ChatInterface() {
                         }
                     },
                     onSkipDayWithFreeze = { promptMsg ->
-                        val success = com.focusbyrj.app.util.AptitudeManager.useStreakFreezeToSkipDay(1000)
-                        if (success) {
+                        val success = com.focusbyrj.app.ui.components.runUserDataWrite(context) {
+                            com.focusbyrj.app.util.AptitudeManager.useStreakFreezeToSkipDay(1000)
+                        }
+                        if (success == true) {
                             val filtered = messages.filter { it.id != promptMsg.id }
                             val angryMsg = ChatMessage(
                                 id = "angry_freeze_${System.currentTimeMillis()}",
@@ -1767,7 +1769,7 @@ fun ChatInterface() {
                             currentCatActionAsset = "cat_angry.lottie"
                             isCatActionPlaying = true
                             android.widget.Toast.makeText(context, "🧊 Streak Freeze applied! 1,000 Gold spent.", android.widget.Toast.LENGTH_SHORT).show()
-                        } else {
+                        } else if (success == false) {
                             val currentGold = com.focusbyrj.app.util.FocusEconomyManager.profileFlow.value.gold
                             android.widget.Toast.makeText(context, "⚠️ Need 1,000 Gold Coins to freeze streak! (You have $currentGold 🪙)", android.widget.Toast.LENGTH_LONG).show()
                         }

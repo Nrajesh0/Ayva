@@ -664,16 +664,14 @@ object ArchiveVaultSecurity {
 
     /**
      * Recovers vault access using a 12-word BIP-39 mnemonic phrase and sets a new 6-digit PIN.
-     * Decrypts the stored vault subkey envelope using the mnemonic phrase, validates and re-encrypts
-     * all archived notes under the new Argon2id PIN key, updates the recovery envelope with the same
-     * mnemonic phrase and the new key, and unlocks the vault.
+     * Recovers and rewraps the existing vault data key with the new PIN.
      *
      * @param context Application context.
      * @param words The 12 BIP-39 mnemonic words.
      * @param newPin The new 6-digit passcode.
      * @return True if recovery succeeded and the vault is unlocked; false otherwise.
      */
-    fun recoverVaultWithMnemonic(context: Context, words: List<String>, newPin: String): Boolean = synchronized(credentialOperations) {
+    fun recoverVaultWithMnemonic(context: Context, words: List<String>, newPin: String): Boolean {
         val operationGeneration = synchronized(this) {
             clearMediaReturn()
             authenticationGeneration.incrementAndGet()
@@ -689,10 +687,11 @@ object ArchiveVaultSecurity {
 
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val originalCredentials = prefs.all
 
-        val recCiphertextStr = prefs.getString(KEY_RECOVERY_CIPHERTEXT, null)
-        val recIvStr = prefs.getString(KEY_RECOVERY_IV, null)
-        val recSaltStr = prefs.getString(KEY_RECOVERY_SALT, null)
+        val recCiphertextStr = originalCredentials[KEY_RECOVERY_CIPHERTEXT] as? String
+        val recIvStr = originalCredentials[KEY_RECOVERY_IV] as? String
+        val recSaltStr = originalCredentials[KEY_RECOVERY_SALT] as? String
 
         if (recCiphertextStr == null || recIvStr == null || recSaltStr == null) {
             Log.e(TAG, "No recovery envelope found for vault")
@@ -722,7 +721,7 @@ object ArchiveVaultSecurity {
             val newSalt = ByteArray(SALT_BYTE_LENGTH).also { SecureRandom().nextBytes(it) }
             newDerivedHash = deriveArgon2idHash(pinChars, newSalt)
 
-            require(prefs.getString(KEY_KDF_TYPE, null) == CURRENT_KDF && prefs.contains(KEY_WRAPPED_VAULT_DATA_KEY)) {
+            require(originalCredentials[KEY_KDF_TYPE] == CURRENT_KDF && originalCredentials.containsKey(KEY_WRAPPED_VAULT_DATA_KEY)) {
                 "Unsupported development vault format; data retained"
             }
             val finalVdk = recoveredSubKey
@@ -759,10 +758,17 @@ object ArchiveVaultSecurity {
                 .putString(KEY_RECOVERY_PHRASE_IV, Base64.encodeToString(encryptedPhrase.second, Base64.NO_WRAP))
                 .putBoolean(KEY_RECOVERY_BACKED_UP, true)
 
-            val committed = synchronized(this) {
-                if (authenticationGeneration.get() != operationGeneration) return false
-                credentialEditor.commit().also { saved ->
-                    if (saved) publishKey(finalVdk)
+            val committed = changeVaultProtection(appContext) {
+                synchronized(credentialOperations) {
+                    synchronized(this) {
+                        if (authenticationGeneration.get() != operationGeneration || prefs.all != originalCredentials) {
+                            false
+                        } else {
+                            credentialEditor.commit().also { saved ->
+                                if (saved) publishKey(finalVdk)
+                            }
+                        }
+                    }
                 }
             }
 

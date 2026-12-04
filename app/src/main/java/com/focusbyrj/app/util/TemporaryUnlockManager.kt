@@ -8,12 +8,33 @@
 package com.focusbyrj.app.util
 
 import android.content.Context
+import android.widget.Toast
+import com.focusbyrj.app.util.backup.MaintenanceGate
 
 object TemporaryUnlockManager {
     private const val PREF_NAME = "temporary_unlock_prefs"
 
     private fun boot(context: Context) = android.provider.Settings.Global.getInt(
         context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0)
+
+    /** A single admission covers the penalty and unlock so maintenance cannot split them. */
+    internal fun grantSoftUnlock(context: Context, packageName: String, minutes: Int): Boolean {
+        if (packageName.isBlank() || packageName == "Unknown") return false
+        return try {
+            MaintenanceGate.write {
+                FocusEconomyManager.applySoftUnlockPenalty()
+                grantUnlock(context.applicationContext, packageName, minutes)
+            }
+            true
+        } catch (error: Exception) {
+            android.util.Log.w("TemporaryUnlock", "Could not apply soft unlock", error)
+            val message = if (MaintenanceGate.recoveryRequired) "Restart Ayva to finish data recovery."
+                else if (MaintenanceGate.isBusy) "Try unlocking again after data maintenance."
+                else "Could not unlock this app. Try again."
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
 
     @Synchronized
     fun grantUnlock(context: Context, packageName: String, minutes: Int = 5) {

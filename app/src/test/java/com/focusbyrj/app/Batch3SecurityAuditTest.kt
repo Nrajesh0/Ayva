@@ -125,6 +125,22 @@ class Batch3SecurityAuditTest {
         assertNotNull("Task completedAt timestamp must be recorded!", afterTask.completedAt)
     }
 
+    @Test
+    fun reminderFailureFinishesItsCallbackWithoutReportingSuccess() = runBlocking {
+        var finished = false
+        var succeeded = false
+        TaskReminderHelper.completeTask(context, Long.MAX_VALUE,
+            onSuccess = { succeeded = true }, onDone = { finished = true })
+        repeat(25) {
+            if (!finished) {
+                kotlinx.coroutines.delay(50)
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+        assertTrue("Broadcast cleanup must still run", finished)
+        assertFalse("A missing task cannot report completion", succeeded)
+    }
+
     // B3-F-003: TaskReminderReceiver & scheduleReminder must guard against trashed tasks
     @Test
     fun testTaskReminderIgnoresAndCancelsForTrashedTasks() = runBlocking {

@@ -362,6 +362,26 @@ class DataIntegrityPhase3Test {
     }
 
     @Test
+    fun interruptedMnemonicRecoveryKeepsThePreviousPin() {
+        val originalPin = "418502"
+        val mnemonic = VaultCryptoEngine.generate12WordMnemonic()
+        assertTrue(ArchiveVaultSecurity.setPasscode(context, originalPin, mnemonic, isPhraseBackedUp = true))
+        ArchiveVaultSecurity.lockVault()
+
+        try {
+            com.focusbyrj.app.util.backup.RestoreJournal.checkpointHook = {
+                if (it == "before_commit") error("Simulated interruption before vault recovery commit")
+            }
+            assertFalse(ArchiveVaultSecurity.recoverVaultWithMnemonic(context, mnemonic, "716935"))
+        } finally {
+            com.focusbyrj.app.util.backup.RestoreJournal.checkpointHook = null
+        }
+
+        assertTrue(ArchiveVaultSecurity.verifyPasscode(context, originalPin) is ArchiveVaultSecurity.VerifyResult.Success)
+        assertEquals(mnemonic, ArchiveVaultSecurity.getStoredRecoveryPhrase(context))
+    }
+
+    @Test
     fun testRecoveryPhraseGeneratedOnDemandWhenSkipped() {
         val pin = "778899"
 

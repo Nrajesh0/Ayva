@@ -213,6 +213,20 @@ class PlanningCompletionEssentialsTest {
         assertEquals(stored, dao.getTaskById(id))
     }
 
+    @Test fun undoCannotReopenACompletedPrerequisiteAfterDependentWorkIsScheduled(): Unit = runBlocking {
+        val dao = db.taskDao()
+        val id = dao.insertTaskChecked(Task(title = "Prerequisite"))
+        val outcome = AssistantActionExecutor.execute(context, AssistantAction.CompleteTasks(listOf(id)))
+        val plan = TaskPlanning(minutes = 20, prerequisiteTaskIds = setOf(id))
+            .withSessions(listOf(session("dependent", 12)))
+        val dependentId = dao.insertTaskChecked(Task(title = "Dependent", planningJson = plan.json()))
+        val dependent = dao.getTaskById(dependentId)
+
+        assertTrue(runCatching { AssistantActionExecutor.undo(context, outcome.undo) }.isFailure)
+        assertTrue(dao.getTaskById(id)!!.isCompleted)
+        assertEquals(dependent, dao.getTaskById(dependentId))
+    }
+
     @Test fun rollingSnapshotRestoresWorkspaceLibraryAndClearsAuthority(): Unit = runBlocking {
         val noteDao = NoteDatabase.getInstance(context).noteDao(); noteDao.deleteAllNotes()
         say("/plan a trip"); say("add Research for 20 minutes"); say("save plan")

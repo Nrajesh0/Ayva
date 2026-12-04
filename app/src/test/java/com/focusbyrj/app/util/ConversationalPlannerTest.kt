@@ -43,6 +43,18 @@ class ConversationalPlannerTest {
     private fun plan() = ConversationPlanStore(context).active()!!
     private fun scheduled(title: String, hour: Int, duration: Int) = PlanStep(title = title, minutes = duration, start = now + (hour - 8) * 3_600_000L)
 
+    @Test fun existingStoreSeesPlansWrittenAndClearedByAnotherInstance() = runBlocking {
+        val reader = ConversationPlanStore(context)
+        assertNull(reader.active())
+        say("/plan exam preparation")
+        say("add Algebra for 45 minutes")
+        assertEquals("Algebra", reader.active()?.steps?.single()?.title)
+
+        ConversationPlanStore(context).clear()
+        assertTrue(reader.all().isEmpty())
+        assertNull(reader.active())
+    }
+
     @Test fun planningIsConversationOnlyAndNeverWritesBeforeReview() = runBlocking {
         assertTrue(say("/plan a trip to Goa").formattedText.contains("dates"))
         say("add Research transport for 30 minutes")

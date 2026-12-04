@@ -213,8 +213,11 @@ fun AccountScreen(
                         dailyResisted = dailyResisted,
                         themeMode = themeMode,
                         onClaimRewards = {
-                            FocusEconomyManager.claimPendingRewards()
-                            Toast.makeText(context, "Rewards claimed into your balance!", Toast.LENGTH_SHORT).show()
+                            com.focusbyrj.app.ui.components.runUserDataWrite(context) {
+                                FocusEconomyManager.claimPendingRewards()
+                            }?.let {
+                                Toast.makeText(context, "Rewards claimed into your balance!", Toast.LENGTH_SHORT).show()
+                            }
                         },
                         onFocusSettingsClick = { navController?.let { SettingsNavigation.open(it, "focus.home") } },
                         onAppearanceClick = { navController?.let { SettingsNavigation.open(it, "appearance.theme") } },
@@ -270,9 +273,12 @@ fun AccountScreen(
                 showAvatarStoreSheet = true
             },
             onSave = { newName, newRole, newBio ->
-                FocusEconomyManager.updateProfileDetails(newName, newRole, newBio)
-                showEditProfileDialog = false
-                Toast.makeText(context, "Profile identity updated", Toast.LENGTH_SHORT).show()
+                com.focusbyrj.app.ui.components.runUserDataWrite(context) {
+                    FocusEconomyManager.updateProfileDetails(newName, newRole, newBio)
+                }?.let {
+                    showEditProfileDialog = false
+                    Toast.makeText(context, "Profile identity updated", Toast.LENGTH_SHORT).show()
+                }
             }
         )
     }

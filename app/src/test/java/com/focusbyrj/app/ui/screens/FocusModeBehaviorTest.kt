@@ -9,9 +9,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.focusbyrj.app.data.FocusSchedule
 import com.focusbyrj.app.util.FocusEconomyManager
 import com.focusbyrj.app.util.FocusSessionManager
 import com.focusbyrj.app.util.FocusStatsManager
+import com.focusbyrj.app.util.assistant.AssistantActionExecutor
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -64,6 +66,16 @@ class FocusModeBehaviorTest {
         FocusSessionManager.stop(context)
         assertFalse(FocusSessionManager.active.value)
         assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, notifications.currentInterruptionFilter)
+    }
+
+    @Test fun activeRoutineWithHardAppOverrideCannotBeDisabledFromChat() {
+        val routine = FocusSchedule(name = "Study", startHour = 0, startMinute = 0,
+            endHour = 23, endMinute = 59, daysOfWeek = "1,2,3,4,5,6,7", mode = "SOFT",
+            appsToBlock = "com.example.video|HARD,com.example.news|SOFT")
+
+        assertFalse(AssistantActionExecutor.canDisableRoutine(context, routine))
+        assertTrue(AssistantActionExecutor.canDisableRoutine(context, routine.copy(isEnabled = false)))
+        assertTrue(AssistantActionExecutor.canDisableRoutine(context, routine.copy(appsToBlock = "com.example.news|SOFT")))
     }
 
     @Test fun timerExpiryPreservesUserChosenDnd() {

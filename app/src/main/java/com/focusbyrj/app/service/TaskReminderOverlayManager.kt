@@ -411,13 +411,14 @@ object TaskReminderOverlayManager {
             }
             rescheduleContainer.addView(reschTitle)
 
+            var savingTask = false
             fun executeReschedule(newDueDate: Long, label: String) {
-                TaskReminderHelper.rescheduleTask(context, taskId, newDueDate) {
-                    kotlin.runCatching {
-                        Toast.makeText(context, "Rescheduled to $label", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                dismissTask(taskId, context)
+                if (savingTask) return
+                savingTask = true
+                TaskReminderHelper.rescheduleTask(context, taskId, newDueDate, onSuccess = {
+                    Toast.makeText(context, "Rescheduled to $label", Toast.LENGTH_SHORT).show()
+                    dismissTask(taskId, context)
+                }, onDone = { savingTask = false })
             }
 
             // Snooze Buttons Row 1: (+15m, +30m, +1h, +3h)
@@ -689,12 +690,11 @@ object TaskReminderOverlayManager {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
-                    TaskReminderHelper.completeTask(context, taskId) {
-                        kotlin.runCatching {
-                            Toast.makeText(context, "Task completed!", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    dismissTask(taskId, context)
+                    if (savingTask) return@setOnClickListener
+                    savingTask = true
+                    TaskReminderHelper.completeTask(context, taskId, onSuccess = {
+                        Toast.makeText(context, "Task completed!", Toast.LENGTH_SHORT).show()
+                    }, onDone = { savingTask = false })
                 }
             }
             val completeParams = LinearLayout.LayoutParams(0, dp(48), 1.25f)

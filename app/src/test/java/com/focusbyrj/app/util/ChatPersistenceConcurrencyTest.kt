@@ -123,6 +123,17 @@ class ChatPersistenceConcurrencyTest {
         assertTrue(BubbleChatManager.awaitInitialized(context))
         assertEquals(listOf("after-clear"), db.chatDao().getAllMessagesSync().map { it.id })
     }
+
+    @Test fun transcriptFlushWaitsForMaintenanceAndResumesWithoutAnotherMessage() = runBlocking {
+        assertTrue(BubbleChatManager.awaitInitialized(context))
+        com.focusbyrj.app.util.backup.MaintenanceGate.exclusively {
+            BubbleChatManager.addMessage(context, message("pending"))
+            assertEquals("pending", BubbleChatManager.messagesFlow.value.single { it.id == "pending" }.text)
+            assertNull(db.chatDao().getMessageById("pending"))
+        }
+        withTimeout(5_000) { jobs.children.toList().joinAll() }
+        assertEquals("pending", db.chatDao().getMessageById("pending")?.text)
+    }
     @Test fun restoredRowsOutsideTheVisibleWindowSurviveTheNextChatWrite() = runBlocking {
         val restored = (1..75).map { message("restored-$it").copy(timestamp = it.toLong()) }
         com.focusbyrj.app.util.backup.MaintenanceGate.exclusively {
