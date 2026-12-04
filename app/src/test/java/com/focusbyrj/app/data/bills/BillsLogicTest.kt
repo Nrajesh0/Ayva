@@ -57,5 +57,36 @@ class BillsLogicTest {
         assertThrows(IllegalArgumentException::class.java) { card.copy(start = date("2026-12-05")).validate() }
     }
 
+    @Test fun adjustedInstallmentAndRevisedRemainderPreserveActualPaymentHistory() {
+        val due = date("2027-01-31")
+        val plan = Bill(kind = BillKind.EMI, title = "Loan", start = due, repeat = BillRepeat.MONTHLY,
+            installments = 5, amount = 8_000_00)
+        val adjusted = plan.adjust(plan.next()!!, date("2027-02-02"), 7_500_00)
+        assertEquals(date("2027-02-28"), adjusted.occurrence(1)?.due)
+        assertEquals(39_500_00L, adjusted.remaining)
+        assertThrows(IllegalArgumentException::class.java) {
+            plan.adjust(plan.next()!!, date("2027-03-01"), null)
+        }
+        val receipt = BillCompletion(0, date("2027-02-02"), date("2027-02-03"), 7_500_00)
+        val paid = adjusted.copy(completions = listOf(receipt))
+        val revised = paid.reviseInstallments(paid.next()!!, date("2027-03-05"), 2, 6_000_00, 3_000_00)
+        assertEquals(listOf(receipt), revised.completions)
+        assertEquals(9_000_00L, revised.remaining)
+        assertEquals(date("2027-04-05"), revised.occurrence(2)?.due)
+        assertEquals(0L, revised.copy(endedOn = date("2027-03-06")).remaining)
+    }
+
+    @Test fun trialAlertsBeforeFirstChargeAndAutopayChecksAfterEachLaterDueDate() {
+        val due = date("2027-01-31")
+        val trial = Bill(kind = BillKind.SUBSCRIPTION, title = "Trial", start = due, repeat = BillRepeat.MONTHLY,
+            amount = 12_900, trialNumber = 0, autoPay = true).changeRenewalPrice(1, 19_900)
+        val first = trial.occurrence(0)!!
+        val renewal = trial.occurrence(1)!!
+        assertEquals(due.minusDays(3), first.alerts().single().second.toLocalDate())
+        assertEquals(date("2027-03-01"), renewal.alerts().single().second.toLocalDate())
+        assertEquals(12_900L, first.amount)
+        assertEquals(19_900L, trial.occurrence(2)?.amount)
+    }
+
     private fun date(value: String) = LocalDate.parse(value)
 }

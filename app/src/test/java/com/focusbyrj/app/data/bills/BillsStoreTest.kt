@@ -45,11 +45,44 @@ class BillsStoreTest {
         assertEquals(0, BillsStore.restore(context, null, replace = true))
         assertEquals(2, BillsStore.snapshot(context).size)
         assertThrows(IllegalArgumentException::class.java) {
-            BillsStore.restore(context, JSONObject(exported.toString()).put("version", 2), replace = true)
+            BillsStore.restore(context, JSONObject(exported.toString()).put("version", 3), replace = true)
         }
         BillsStore.recover(context, null)
         assertTrue(BillsStore.snapshot(context).isEmpty())
         BillsStore.recover(context, journalValue)
         assertEquals(listOf(card, service), BillsStore.snapshot(context))
+    }
+
+    @Test fun cycleChangesTrialTermsAndClosureSurviveBackupAndRejectStaleActions() {
+        val card = Bill(kind = BillKind.CARD, title = "Card", start = due, repeat = BillRepeat.MONTHLY, cardProduct = "millennia")
+        BillsStore.save(context, card, null)
+        val revised = card.adjust(card.next()!!, due.plusDays(1), null)
+        BillsStore.save(context, revised, card)
+        assertNull(BillsStore.findOpen(context, card.id, 0, due))
+        assertEquals(due.plusDays(1), BillsStore.findOpen(context, card.id, 0, due.plusDays(1))?.due)
+
+        val trial = Bill(kind = BillKind.SUBSCRIPTION, title = "Trial", start = due, repeat = BillRepeat.MONTHLY,
+            amount = 12_900, trialNumber = 0, autoPay = true).changeRenewalPrice(1, 16_900)
+        BillsStore.save(context, trial, null)
+        val receipt = BillsStore.complete(context, trial.id, 0, due, due)!!
+        val beforeEnd = BillsStore.snapshot(context).first { it.id == trial.id }
+        BillsStore.save(context, beforeEnd.copy(endedOn = due), beforeEnd)
+
+        val exported = BillsStore.export(context)
+        BillsStore.recover(context, null)
+        BillsStore.restore(context, exported, replace = true)
+        val restored = BillsStore.snapshot(context).first { it.id == trial.id }
+        assertEquals(trial.renewalPrices, restored.renewalPrices)
+        assertEquals(listOf(receipt), restored.completions)
+        assertNull(restored.next())
+        assertNull(BillsStore.findOpen(context, trial.id, 1, due.plusMonths(1)))
+        assertEquals(revised, BillsStore.snapshot(context).first { it.id == card.id })
+
+        val old = JSONObject(exported.toString()).put("version", 1)
+        val firstItem = old.getJSONArray("items").getJSONObject(0)
+        for (key in listOf("cardProduct", "trialNumber", "autoPay", "endedOn", "closingAmount", "adjustments", "renewalPrices")) {
+            firstItem.remove(key)
+        }
+        assertTrue(BillsStore.decode(old).first().adjustments.isEmpty())
     }
 }

@@ -43,4 +43,25 @@ class BillReminderTest {
         BillReminders.reconcile(app, now.plusSeconds(45), ZoneOffset.UTC)
         assertTrue(manager.activeNotifications.isEmpty())
     }
+
+    @Test fun trialAndAutopayUseDifferentAlertsAndEndingStopsTheOpenReminder() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val due = LocalDate.parse("2026-12-07")
+        val trial = Bill(kind = BillKind.SUBSCRIPTION, title = "Trial", start = due, repeat = BillRepeat.MONTHLY,
+            amount = 11_900, autoPay = true, trialNumber = 0)
+        val loan = Bill(kind = BillKind.EMI, title = "Loan", start = due.minusDays(4), repeat = BillRepeat.MONTHLY,
+            amount = 500_000, installments = 6, autoPay = true)
+        BillsStore.save(app, trial, null)
+        BillsStore.save(app, loan, null)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val now = Instant.parse("2026-12-04T10:00:00Z")
+        BillReminders.reconcile(app, now, ZoneOffset.UTC)
+        val titles = manager.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) }
+        assertEquals(setOf("Trial ends in 3 days", "Check EMI autopay"), titles.toSet())
+
+        BillsStore.save(app, trial.copy(endedOn = due.minusDays(3)), trial)
+        BillReminders.reconcile(app, now.plusSeconds(60), ZoneOffset.UTC)
+        assertEquals(listOf(BillKind.EMI.channel), manager.activeNotifications.map { it.notification.channelId })
+    }
 }

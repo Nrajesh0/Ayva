@@ -12,9 +12,11 @@ internal object MainNavigation {
 
     private val billDetail = Regex("bills/item/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
+    fun isBillDetail(route: String): Boolean = billDetail.matches(route)
+
     fun destination(route: String?): String? = when {
         route == "empty_tab" || route == "time" -> Screen.Bills.route
-        route != null && (route in routes || billDetail.matches(route)) -> route
+        route != null && (route in routes || isBillDetail(route)) -> route
         else -> null
     }
 

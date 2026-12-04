@@ -219,6 +219,34 @@ private val cardPalettes = listOf(
     listOf(Color(0xff1d152c), Color(0xff45355c), Color(0xff9282b3)),
 )
 
+internal data class CardProduct(
+    val id: String, val bank: String, val name: String, val palette: List<Color>, val motif: Int,
+)
+
+private val cardProducts = listOf(
+    CardProduct("millennia", "HDFC Bank", "HDFC Millennia", listOf(Color(0xff253e97), Color(0xff25305f)), 0),
+    CardProduct("regalia_gold", "HDFC Bank", "HDFC Regalia Gold", listOf(Color(0xff59432a), Color(0xff242121)), 2),
+    CardProduct("sbi_cashback", "SBI Card", "SBI Cashback", listOf(Color(0xff007d78), Color(0xff17364b)), 1),
+    CardProduct("simplyclick", "SBI Card", "SBI SimplyCLICK", listOf(Color(0xff325f9a), Color(0xff43285b)), 3),
+    CardProduct("axis_ace", "Axis Bank", "Axis ACE", listOf(Color(0xff80324f), Color(0xff2f243f)), 2),
+    CardProduct("amazon_pay", "ICICI Bank", "Amazon Pay ICICI", listOf(Color(0xff54432d), Color(0xff27262e)), 3),
+    CardProduct("coral", "ICICI Bank", "ICICI Coral", listOf(Color(0xff923b35), Color(0xff432340)), 1),
+)
+
+internal fun cardProductsFor(bank: String) = cardProducts.filter { it.bank.equals(bank, ignoreCase = true) }
+
+internal fun BillOccurrence.dateLabel(today: LocalDate): String = when {
+    isTrial -> "Trial ends · ${shortBillDate(due)}"
+    bill.autoPay && due < today -> "Check autopay · ${shortBillDate(due)}"
+    else -> dueText(due, today, bill.kind == BillKind.SUBSCRIPTION)
+}
+
+internal fun BillKind.recordLabel() = when (this) {
+    BillKind.SUBSCRIPTION -> "Confirm renewal"
+    BillKind.EMI -> "Record installment"
+    BillKind.CARD, BillKind.BILL -> "Mark paid"
+}
+
 @Composable
 internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: String? = null, compact: Boolean = false) {
     val paletteIndex = when {
@@ -229,7 +257,12 @@ internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: Str
         bill.bank.contains("Kotak", true) -> 4
         else -> Math.floorMod(bill.bank.lowercase().hashCode(), cardPalettes.size)
     }
-    val palette = cardPalettes[(paletteIndex + bill.design) % cardPalettes.size]
+    val product = cardProductsFor(bill.bank).firstOrNull {
+        it.id == bill.cardProduct || bill.cardProduct.isEmpty() && it.name.equals(bill.title, ignoreCase = true)
+    }
+    val palette = if (bill.design == 0 && product != null) product.palette
+        else cardPalettes[(paletteIndex + bill.design) % cardPalettes.size]
+    val motif = product?.motif ?: paletteIndex
     Box(
         modifier.clip(BillPanelShape).background(Brush.linearGradient(palette))
             .border(1.dp, Color.White.copy(alpha = 0.18f), BillPanelShape),
@@ -242,7 +275,16 @@ internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: Str
                 val offset = line * h / 22
                 val curve = Path().apply {
                     moveTo(w * (0.3f + paletteIndex * 0.04f), h + offset)
-                    cubicTo(w * 0.65f, h * (0.85f - bill.design * 0.1f) + offset, w * 0.74f, h * 0.18f + offset, w * 1.08f, -h * 0.24f + offset)
+                    when (motif) {
+                        1 -> quadraticTo(w * 0.68f, -h * 0.35f + offset, w * 1.1f, h * 0.34f + offset)
+                        2 -> {
+                            lineTo(w * 0.74f, h * 0.42f + offset)
+                            lineTo(w * 1.08f, h * 0.65f + offset)
+                        }
+                        3 -> quadraticTo(w * 0.89f, h * 0.78f + offset, w * 0.94f, -h * 0.4f + offset)
+                        else -> cubicTo(w * 0.65f, h * (0.85f - bill.design * 0.1f) + offset,
+                            w * 0.74f, h * 0.18f + offset, w * 1.08f, -h * 0.24f + offset)
+                    }
                 }
                 drawPath(curve, Color.White.copy(alpha = if (line % 6 == 0) 0.16f else 0.065f),
                     style = Stroke(if (line % 6 == 0) 1.5.dp.toPx() else 0.65.dp.toPx()))

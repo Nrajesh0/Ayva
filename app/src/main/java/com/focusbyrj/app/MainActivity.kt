@@ -134,6 +134,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import com.focusbyrj.app.ui.screens.bills.walletCardTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -473,7 +476,7 @@ private fun MainTopBar(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun MainAppScreen(
     viewModel: FocusViewModel, 
@@ -574,7 +577,8 @@ fun MainAppScreen(
             navController.navigate(route) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
-                restoreState = route != Screen.Account.route
+                // Restoring this destination can also restore the previous bill's route argument.
+                restoreState = route != Screen.Account.route && !MainNavigation.isBillDetail(route)
             }
             viewModel.clearNavigation()
         }
@@ -705,6 +709,8 @@ fun MainAppScreen(
                 }
                 val startDest = defaultStartTab
 
+                SharedTransitionLayout(Modifier.fillMaxSize()) {
+                val sharedCards = this
                 NavHost(
                     navController = navController,
                     startDestination = startDest,
@@ -879,6 +885,7 @@ fun MainAppScreen(
                         back = { navController.popBackStack() },
                         add = { navController.navigate("bills/add/${kind.name}") },
                         open = { navController.navigate("bills/item/$it") },
+                        cardTransition = { sharedCards.walletCardTransition(it, this) },
                     )
                 }
                 composable("bills/add/{kind}") { entry ->
@@ -897,6 +904,7 @@ fun MainAppScreen(
                         back = { navController.popBackStack() },
                         edit = { navController.navigate("bills/edit/$id") },
                         open = { navController.navigate("bills/item/$it") },
+                        cardTransition = { sharedCards.walletCardTransition(it, this) },
                     )
                 }
                 composable(Screen.AddRestriction.route) {
@@ -931,6 +939,7 @@ fun MainAppScreen(
                         initialOpenCreate = requestsAllowed && pendingOpenAdd == Screen.Habits.route,
                         onOpenCreateHandled = { viewModel.clearOpenAddDialog() }
                     )
+                }
                 }
             }
             
