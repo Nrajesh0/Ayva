@@ -1,19 +1,30 @@
 name: Native data safety
 on:
   pull_request:
-  push:
-    branches: [main, master]
+    paths:
+      - 'app/build.gradle.kts'
+      - 'app/src/**'
+      - 'app/schemas/**'
+      - 'app/proguard-rules.pro'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'tools/verify_native_data_safety.sh'
+      - '.github/workflows/native-validation.yml'
   workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   device:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +57,9 @@ jobs:
           disable-animations: true
           script: >-
             if [ ${{ matrix.api }} -eq 35 ]; then
-            test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384 || exit 1;
+            page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')";
+            echo "API 35 device PAGE_SIZE=$page_size";
+            test "$page_size" = 16384 || exit 1;
             fi;
             bash tools/verify_native_data_safety.sh
       - name: Upload device evidence

@@ -55,15 +55,10 @@ count is not test-case count: one file can contain multiple cases or SDK variant
 | `assembleDebug` / `assembleRelease` locally | APK assembly; these commands do not automatically run the unit or instrumented test suites. |
 | `testDebugUnitTest` locally | The debug JVM suite, including Robolectric and applicable Compose/UI tests. Gradle may reuse up-to-date outputs when inputs have not changed. |
 | `check` / explicit test tasks | The checks wired to that task; inspect the Gradle task graph for the requested variant. Device tests need an emulator/device and an explicit instrumented test task or runner. |
-| GitHub pull request, push to main/master, or manual validation | `validate.yml` runs source guards, debug/release lint, the full debug JVM suite and APK assembly. `native-validation.yml` separately runs native data-safety checks on API 31, 34, 35 and 36 emulators. |
-| Qualifying release push, published-release event or manual release workflow | `release.yml` runs source guards, lint and the debug JVM suite again before release assembly/publication. Its push path filter is defined in the workflow. |
+| GitHub pull request or manual validation | `validate.yml` runs source guards, `lintDebug`, the full debug JVM suite and debug/release APK assembly in parallel (ignoring doc-only changes). `native-validation.yml` runs native data-safety checks on API 31, 34, 35 and 36 emulators for PRs touching build/app/native inputs. |
+| Qualifying push to `main`/`master`, published-release event or manual release workflow | `release.yml` runs source guards, release intent check, debug/release lint, the debug JVM suite, `native-validation.yml`, and release APK assembly/signing in parallel before publication. Its push path filter is defined in the workflow. |
 
-Validation and native workflows currently have no documentation path exclusion,
-so even a documentation-only PR/main push starts those workflows. A qualifying
-source/version push can run JVM tests in both validation and release workflows;
-native checks repeat on each configured Android API. This is existing scheduling,
-not a requirement to run the full suite for every local edit. No workflow triggers
-or release gates were changed during documentation consolidation.
+Pull requests trigger `validate.yml` (and `native-validation.yml` when app/build/native inputs change), while `main`/`master` pushes run only `release.yml` so validation and emulator matrices do not run twice for the same push. Pure documentation PRs/pushes skip the Android workflows. Keep local edits scoped rather than running the full suite after every small change:
 
 Keep tests covering distinct persistence, privacy, authorization, scheduling,
 restore and recovery failures. Similar filenames do not establish redundant

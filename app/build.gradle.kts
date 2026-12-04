@@ -15,8 +15,8 @@ android {
     multiDexEnabled = true
     minSdk = 31 // Android 12 and newer.
     targetSdk = 35
-    versionCode = 155
-    versionName = "2.0.55"
+    versionCode = 156
+    versionName = "2.0.56"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -90,6 +90,9 @@ android {
         // Robolectric resets Android queues between tests, but application IO jobs can
         // outlive a sandbox. Keep their locks and native graphics state within a class.
         it.forkEvery = 1
+        if (System.getenv("CI") == "true") {
+          it.maxParallelForks = 2
+        }
         it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
       }
     }

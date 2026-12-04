@@ -2,7 +2,7 @@
 
 This is a compact implementation history, not a complete release list or a claim
 that every milestone was published. Use [GitHub Releases](https://github.com/Nrajesh0/Ayva/releases)
-for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.55 / 155. A version bump is not evidence of
+for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.56 / 156. A version bump is not evidence of
 publication; use GitHub Releases for the published status.
 
 | Checkpoint | Retained decision/outcome |
@@ -26,6 +26,7 @@ publication; use GitHub Releases for the published status.
 | 2.0.53 | Confirm chat app-rule changes, verify release APK signatures, recover interrupted reward and task-history updates, and improve reminders, plan saves, draft recovery, diagnostics, and Android permission flows |
 | 2.0.54 | Guide automatic backup setup, show backup status and frequency together, and check selected files before presenting restore or import options |
 | 2.0.55 | Add the offline Bills tab with card due dates, subscription renewals, bills, and EMI progress. Include Bills in encrypted backup and recovery. |
+| 2.0.56 | Split CI into parallel validation/release pipelines, eliminate duplicate main-branch workflow runs, and enable parallel CI unit test forks. |
 
 ## Spotlight tour verification
 
