@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.focusbyrj.app.util.backup.BackupActivityLog
+import com.focusbyrj.app.util.backup.AutomaticBackupConfig
+import com.focusbyrj.app.util.backup.AutomaticBackupStore
+import com.focusbyrj.app.util.backup.ManagedBackup
+import com.focusbyrj.app.util.backup.MaintenanceGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,15 +26,25 @@ import com.focusbyrj.app.ui.components.*
 @Composable
 fun DataRecoveryScreen(nav: NavController, onRestored: () -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val revision by com.focusbyrj.app.util.backup.AutomaticBackupStore.revision.collectAsState()
-    val automaticStatus = remember(revision) { runCatching {
-        val c = com.focusbyrj.app.util.backup.AutomaticBackupStore(context).config()
-        when { c.problem.isNotBlank() -> "Needs attention"; c.keyId.isBlank() -> "Set up"; !c.enabled -> "Paused"; c.lastSuccess == 0L -> "No backup yet"
-            c.nextDue > 0 && System.currentTimeMillis() > c.nextDue + 3_600_000L -> "Overdue"; else -> "Scheduled" }
-    }.getOrDefault("Needs attention") }
+    val revision by AutomaticBackupStore.revision.collectAsState()
+    val recoveryRequired by MaintenanceGate.recoveryNeeded.collectAsState()
+    var config by remember { mutableStateOf<AutomaticBackupConfig?>(null) }
+    var recentBackups by remember { mutableStateOf<List<ManagedBackup>>(emptyList()) }
+    LaunchedEffect(context, revision) {
+        val (loaded, backups) = withContext(Dispatchers.IO) {
+            val store = AutomaticBackupStore(context)
+            val settings = runCatching { store.config() }.getOrNull()
+            val records = if (settings == null) emptyList() else runCatching {
+                store.records().asReversed().filter { it.stream == settings.stream && it.keyId == settings.keyId }.take(30)
+            }.getOrDefault(emptyList())
+            settings to records
+        }
+        config = loaded
+        recentBackups = backups
+    }
     var activity by remember { mutableStateOf(false) }
     var snapshots by remember { mutableStateOf(false) }
-    var recoveryTools by remember { mutableStateOf(false) }
+    var recoveryTools by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val target = SettingsSearchCatalog.id(LocalSettingsSearchTarget.current)
     LaunchedEffect(target) {
         if (target == "data.snapshots") snapshots = true
@@ -39,36 +53,69 @@ fun DataRecoveryScreen(nav: NavController, onRestored: () -> Unit = {}) {
     }
     val backupTour = rememberSpotlightTour(AppTours.backups)
     SettingsMenuPage("Data & recovery", nav, Modifier.pauseTourOnInteraction(backupTour)) {
-        BackupFlow(onRestored) { actions ->
-            SettingsMenuSectionHeader("ENCRYPTED BACKUPS")
-            SettingsMenuLink(Icons.Default.Update, "Automatic backups", "data.automatic", nav, automaticStatus, Modifier.spotlightTarget(backupTour, "automatic_backup"))
-            SettingsMenuRow(Icons.Default.CloudUpload, "Create manual backup", Modifier.settingsSearchTarget("data.export").spotlightTarget(backupTour, "manual_backup")) {
-                GrantButton("Create", enabled = !actions.busy, onClick = actions.export)
-            }
-            SettingsMenuRow(Icons.Default.CloudDownload, "Restore encrypted backup", Modifier.settingsSearchTarget("data.restore")) {
-                GrantButton("Restore", enabled = !actions.busy, onClick = actions.restore)
-            }
-            SettingsMenuRow(Icons.Default.History, "Backup activity", Modifier.settingsSearchTarget("data.activity")) {
-                GrantButton("View", onClick = { activity = true })
-            }
-            Text("Automatic: recovery file. Manual: chosen password.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-            SpotlightTour(backupTour, enabled = !actions.busy && !snapshots && !recoveryTools && !com.focusbyrj.app.util.backup.MaintenanceGate.recoveryRequired)
-            TextButton(onClick = { recoveryTools = !recoveryTools }, modifier = Modifier.spotlightTarget(backupTour, "recovery_tools")) { Text(if (recoveryTools) "Hide recovery tools" else "More recovery tools") }
+        BackupFlow(onRestored, recentBackups = recentBackups) { actions ->
             DataRecoveryTools { open ->
-              if (com.focusbyrj.app.util.backup.MaintenanceGate.recoveryRequired && !recoveryTools)
-                SettingsMenuRow(Icons.Default.Restore, "Finish interrupted recovery") { GrantButton("Review") { open("recovery") } }
-              if (recoveryTools) {
-                SettingsMenuRow(Icons.Default.VerifiedUser, "Verify a backup", Modifier.settingsSearchTarget("data.verify")) { GrantButton("Verify") { open("backup") } }
-                SettingsMenuSectionHeader("RECOVER YOUR WORK")
-                SettingsMenuRow(Icons.Default.History, "Safety snapshots", Modifier.settingsSearchTarget("data.snapshots")) { GrantButton("Open") { snapshots = true } }
-                if (com.focusbyrj.app.util.backup.MaintenanceGate.recoveryRequired || target == "data.repair")
-                    SettingsMenuRow(Icons.Default.Restore, "Interrupted restore", Modifier.settingsSearchTarget("data.repair")) { GrantButton("Review") { open("recovery") } }
-                SettingsMenuRow(Icons.Default.Description, "Saved drafts", Modifier.settingsSearchTarget("data.drafts")) { GrantButton("Review") { open("drafts") } }
-                SettingsMenuSectionHeader("ON THIS DEVICE")
-                SettingsMenuRow(Icons.Default.Storage, "Storage", Modifier.settingsSearchTarget("data.storage")) { GrantButton("Manage") { open("storage") } }
-                Text("Safety snapshots recover records. Full backups also recover attachments.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
+                if (recoveryRequired) SettingsMenuRow(Icons.Default.Restore, "Finish interrupted recovery") {
+                    GrantButton("Review") { open("recovery") }
+                }
+                val settings = config
+                val setupComplete = settings?.keyAcknowledged == true
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        .settingsSearchTarget("data.automatic").spotlightTarget(backupTour, "automatic_backup"),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Automatic backups", style = MaterialTheme.typography.titleLarge)
+                        val status = when {
+                            settings == null -> "Review setup"
+                            settings.problem.isNotBlank() -> "Needs attention"
+                            !setupComplete -> "Save encrypted backups on a schedule."
+                            !settings.enabled -> "Schedule paused"
+                            else -> "${backupFrequencyLabel(settings.frequency)} · ${backupHealth(settings)}"
+                        }
+                        Text(status, style = MaterialTheme.typography.bodyMedium)
+                        if (settings != null && setupComplete) {
+                            Text("Last backup: ${backupTime(settings.lastSuccess)}", style = MaterialTheme.typography.bodySmall)
+                            if (settings.enabled) Text("Next backup: ${backupTime(settings.nextDue)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(enabled = !actions.busy, onClick = { SettingsNavigation.open(nav, "data.automatic") }) {
+                            Text(if (setupComplete) "Manage backups" else "Set up backups")
+                        }
+                    }
+                }
+                SettingsMenuRow(
+                    Icons.Default.CloudDownload, "Restore encrypted backup",
+                    Modifier.settingsSearchTarget("data.restore"), onClick = actions.restore.takeUnless { actions.busy },
+                ) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                SettingsMenuRow(
+                    Icons.Default.CloudUpload, "Create manual backup",
+                    Modifier.settingsSearchTarget("data.export").spotlightTarget(backupTour, "manual_backup"),
+                    onClick = actions.export.takeUnless { actions.busy },
+                ) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                SettingsMenuRow(
+                    Icons.Default.History, "Backup activity",
+                    Modifier.settingsSearchTarget("data.activity"), onClick = { activity = true },
+                ) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                SpotlightTour(backupTour, enabled = !actions.busy && !activity && !snapshots && !recoveryTools && !recoveryRequired)
+                TextButton(onClick = { recoveryTools = !recoveryTools }, modifier = Modifier.spotlightTarget(backupTour, "recovery_tools")) {
+                    Text(if (recoveryTools) "Hide recovery tools" else "More recovery tools")
+                }
+                if (recoveryTools) {
+                    SettingsMenuRow(Icons.Default.VerifiedUser, "Verify a backup", Modifier.settingsSearchTarget("data.verify")) { GrantButton("Verify") { open("backup") } }
+                    SettingsMenuRow(Icons.Default.History, "Safety snapshots", Modifier.settingsSearchTarget("data.snapshots")) { GrantButton("Open") { snapshots = true } }
+                    if (!recoveryRequired && target == "data.repair")
+                        SettingsMenuRow(Icons.Default.Restore, "Interrupted restore", Modifier.settingsSearchTarget("data.repair")) { GrantButton("Review") { open("recovery") } }
+                    SettingsMenuRow(Icons.Default.Description, "Saved drafts", Modifier.settingsSearchTarget("data.drafts")) { GrantButton("Review") { open("drafts") } }
+                    SettingsMenuRow(Icons.Default.Storage, "Storage", Modifier.settingsSearchTarget("data.storage")) { GrantButton("Manage") { open("storage") } }
+                }
             }
         }
     }

@@ -69,8 +69,13 @@ class AutomaticBackupUiTest {
         compose.onNodeWithText("Choose where backups go").assertExists()
         compose.onNodeWithText("Last backup: None yet").assertExists()
         compose.onNodeWithText("Save recovery PDF").assertDoesNotExist()
+        compose.onNodeWithText("Daily").assertDoesNotExist()
+        compose.onNodeWithText("Backup completion").assertDoesNotExist()
         capture("automatic-backup-setup")
         compose.onAllNodesWithText("Automatic backups",substring=false).onFirst().assertExists()
+        compose.onNodeWithText("Choose folder").performClick()
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE,
+            org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivityForResult.intent.action)
         assertFalse(AutomaticBackupStore(app).config().enabled)
     }
     @Test fun settingsKeepExportAcknowledgementAndValidateRetentionWithoutDeletingExistingFiles() {
@@ -162,8 +167,11 @@ class AutomaticBackupUiTest {
     @Test fun restoreDialogAcceptsAnExportedRecoveryKeyAndStillPreservesExactManualPasswords() {
         var visible by mutableStateOf(true);var supplied:String?=null
         BackupRecoveryKey.generate().use {key ->
-            compose.setContent{FocusByRjTheme {if(visible)RestoreBackupPasswordDialog(false,{visible=false}){password,_->supplied=password;visible=false}}}
-            compose.onNodeWithText("Automatic").performClick()
+            compose.setContent{FocusByRjTheme {if(visible)RestoreBackupPasswordDialog(false,{visible=false}){password->supplied=password;visible=false}}}
+            compose.onNodeWithText("Recovery file").performClick()
+            compose.onNodeWithText("Choose recovery file").assertIsDisplayed()
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            compose.onNodeWithText("Enter key instead").performClick()
             compose.onNode(hasSetTextAction()).performTextReplacement(key.credential().replace("-"," \n"))
             compose.onNodeWithText("Check backup").performClick();compose.waitForIdle()
             assertEquals(key.credential(),supplied)
@@ -193,16 +201,16 @@ class AutomaticBackupUiTest {
     }
 
     @Test fun automaticRestoreCanUseThisPhonesKeyWithoutTypingAndDefaultsToSnapshot() {
-        var savedKeyRequested: Boolean? = null
+        var savedKeyRequested = false
         compose.setContent { FocusByRjTheme {
             RestoreBackupPasswordDialog(false, {}, automaticDefault = true, hasSavedKey = true,
-                onSavedKey = { savedKeyRequested = it }, onConfirm = { _, _ -> fail("No typed credential is needed") })
+                onSavedKey = { savedKeyRequested = true }, onConfirm = { fail("No typed credential is needed") })
         } }
         compose.onNodeWithText("Use the recovery key saved on this phone.").assertExists()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
-        compose.onNodeWithText("Restore snapshot · no extra copies").assertExists()
+        compose.onNodeWithText("Other restore options").assertDoesNotExist()
         compose.onNodeWithText("Check backup").performClick()
-        assertEquals(true, savedKeyRequested)
+        assertTrue(savedKeyRequested)
     }
 
     @Test fun setupShowsOneRecoveryFileActionAndWaitsForExplicitEnable() {
@@ -216,10 +224,38 @@ class AutomaticBackupUiTest {
         capture("automatic-backup-recovery-file")
         compose.runOnIdle { store.save(store.config().copy(keyExported = true)) }
         waitForCondition(5000) { compose.onAllNodesWithText("STEP 3 OF 3").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Weekly").performClick()
+        waitForCondition(5000) { store.config().frequency.unit == "WEEKS" }
         compose.onNodeWithText("Turn on automatic backups").assertIsEnabled()
         assertFalse(store.config().enabled)
         assertFalse(store.config().keyAcknowledged)
         capture("automatic-backup-confirm")
+    }
+
+    @Test fun dataRecoveryOffersTheSameVerifiedBackupPicker() {
+        val store = AutomaticBackupStore(app, TestBackupWrapper())
+        BackupRecoveryKey.generate().use { store.install(it) }
+        val config = store.config().copy(tree = "content://test/tree/folder", keyExported = true, keyAcknowledged = true)
+        store.save(config)
+        val created = System.currentTimeMillis()
+        store.records(listOf(ManagedBackup("content://test/selected-backup", "backup.focusbackup",
+            config.stream, config.keyId, created, 4096, "a".repeat(64))))
+        compose.setContent {
+            FocusByRjTheme { com.focusbyrj.app.ui.screens.DataRecoveryScreen(rememberNavController()) }
+        }
+        waitForCondition(5000) { compose.onAllNodesWithText("Manage backups").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Restore encrypted backup").performClick()
+        compose.onNodeWithTag("automatic_restore_$created").assertIsDisplayed()
+        compose.onNodeWithText("Choose another file").assertIsDisplayed()
+        compose.onNodeWithText("Choose another file").performClick()
+        val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+        val picker = activity.nextStartedActivityForResult
+        compose.runOnIdle { activity.receiveResult(picker.intent, android.app.Activity.RESULT_OK,
+            android.content.Intent().setData(android.net.Uri.parse("content://test/external-backup"))) }
+        compose.onNodeWithText("Unlock backup").assertIsDisplayed()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithText("Password").performClick()
+        compose.onNodeWithText("Backup password").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w320dp-h800dp-xhdpi") fun primaryActionsRemainReachableOnSmallScreensWithLargeText() {

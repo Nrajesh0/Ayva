@@ -45,12 +45,12 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     var hasKey by remember { mutableStateOf(false) }
     var vaultAuthorized by remember { mutableStateOf(false) }
     var vaultConfigured by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
     var keyExportConsent by rememberSaveable { mutableStateOf(false) }
     var authorizeWithExport by rememberSaveable { mutableStateOf(false) }
     var count by remember { mutableIntStateOf(0) }
     var recentBackups by remember { mutableStateOf<List<ManagedBackup>>(emptyList()) }
-    var showBackups by remember { mutableStateOf(false) }
     var ownershipLimit by remember { mutableStateOf(false) }
     var configurationDamaged by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -78,7 +78,6 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000) } }
     LaunchedEffect(revision) {
-        configurationLoaded = false
         hasKey = store.hasKey()
         vaultConfigured = ArchiveVaultSecurity.getVaultStatus(context) == ArchiveVaultSecurity.VaultStatus.ENABLED
         try {
@@ -125,7 +124,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
                 if (authorize) AutomaticBackups.authorizeVault(context)
                 AutomaticBackups.exportKey(context, uri, asPdf, keyId)
                 if (createdKeyId == keyId) createdKeyId = null
-                info = "Recovery file saved and checked. Keep it somewhere safe."
+                if (store.config().keyAcknowledged) info = "Recovery file saved."
             } finally { if (relockVault) ArchiveVaultSecurity.lockVault() }
         }
     }
@@ -138,10 +137,8 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) perform {
-            info = "Checking folder…"
             AutomaticBackups.destination(context, uri)
             if (!store.hasKey()) AutomaticBackups.installKey(context)
-            info = "Folder ready. Save your recovery file next."
         }
     }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -160,175 +157,194 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     }
 
     val automaticTour = rememberSpotlightTour(AppTours.automatic)
-    BackupFlow(onRestored, automaticRestore = true) { backupActions ->
-      SettingsMenuPage("Automatic backups", nav, Modifier.pauseTourOnInteraction(automaticTour)) {
-        val controlsEnabled = configurationLoaded && !busy && !backgroundBusy && !backupActions.busy
-        SpotlightTour(automaticTour, enabled = controlsEnabled && !configurationDamaged && error == null && !advanced && !showBackups && !showSchedule && !showRetention && !showKeyInput && !newKeyConfirmation && importedKeyConfirmation == null && !vaultConsent && !showVaultPin && !confirmRevoke && !keyExportConsent && pendingExportUri == null && !com.focusbyrj.app.util.backup.MaintenanceGate.recoveryRequired,
-            steps = if (config.enabled) listOf(TourStep("automatic_setup", "Check your latest backup", "Android schedules backups in the background. Check the last successful backup here; a scheduled run may be delayed.")) else automaticTour.tour.steps)
-        val ready = hasKey && config.tree.isNotBlank() && config.keyExported && config.keyAcknowledged && (!vaultConfigured || vaultAuthorized)
-        val step = when { config.tree.isBlank() -> 1; !hasKey || !config.keyExported -> 2; else -> 3 }
-        Surface(shape = MaterialTheme.shapes.large,
-            color = if (config.problem.isNotBlank()) MaterialTheme.colorScheme.errorContainer.copy(alpha = .4f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag(if (configurationLoaded) "automatic_backup_loaded" else "automatic_backup_loading")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (backgroundBusy) BackupElapsedLabel()
-                Text(if (!configurationLoaded) "Loading backup settings" else if (backgroundBusy) backupProgress else if (config.problem.isNotBlank()) "Needs attention" else if (pendingBackup) "Backup queued" else if (!ready) "Set up automatic backups" else backupHealth(config, now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.spotlightTarget(automaticTour, "automatic_setup"))
-                Text("Encrypted · Saved data and attachments", style = MaterialTheme.typography.bodySmall)
-                if (configurationLoaded) Text("Last backup: ${backupTime(config.lastSuccess)}", style = MaterialTheme.typography.bodySmall)
-                if (configurationLoaded && config.detail.isNotBlank()) {
-                    Text(config.detail, style = MaterialTheme.typography.bodySmall)
-                }
-                if (configurationLoaded && config.problem == "DESTINATION") {
-                    TextButton(enabled = controlsEnabled, onClick = { launchPicker { folderPicker.launch(Uri.parse(config.tree)) } }) {
-                        Text("Reconnect folder")
-                    }
-                }
-                if (config.tree.isNotBlank()) Text("Folder: ${Uri.parse(config.tree).lastPathSegment.orEmpty().substringAfterLast('/').substringAfter(':')}", style = MaterialTheme.typography.bodySmall)
-                if (config.enabled) Text("Next backup: ${backupTime(config.nextDue)}", style = MaterialTheme.typography.bodySmall)
+    BackupFlow(onRestored, automaticRestore = true, recentBackups = recentBackups) { backupActions ->
+        SettingsMenuPage("Automatic backups", nav, Modifier.pauseTourOnInteraction(automaticTour)) {
+            val controlsEnabled = configurationLoaded && !busy && !backgroundBusy && !backupActions.busy
+            val setupComplete = hasKey && config.tree.isNotBlank() && config.keyExported && config.keyAcknowledged
+            val vaultReady = !vaultConfigured || vaultAuthorized
+            val step = when {
+                config.tree.isBlank() -> 1
+                !hasKey || !config.keyExported -> 2
+                else -> 3
             }
-        }
-        if (busy || backgroundBusy || pendingBackup) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
-        if (reconnectRecovery) TextButton(enabled = controlsEnabled, onClick = { launchPicker { importPicker.launch(arrayOf("*/*")) } }) { Text("Reconnect recovery file") }
-        info?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
-        if (!configurationLoaded) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        } else if (configurationDamaged) {
-            Text("Backup setup needs repair. Existing backup files are kept.")
-            if (hasKey) Button(enabled = controlsEnabled, onClick = { perform { AutomaticBackups.repairConfiguration(context) } }) { Text("Repair setup") }
-        } else if (!ready) {
-            SettingsMenuSectionHeader("STEP $step OF 3")
-            when (step) {
-                1 -> {
-                    Text("Choose where backups go", style = MaterialTheme.typography.titleMedium)
-                    Text("Use a folder you can access outside the app.", style = MaterialTheme.typography.bodySmall)
-                    Button(enabled = controlsEnabled, onClick = { launchPicker { folderPicker.launch(null) } }) { Text("Choose folder") }
+            val folderName = config.tree.takeIf(String::isNotBlank)?.let {
+                Uri.parse(it).lastPathSegment.orEmpty().substringAfterLast('/').substringAfter(':')
+            }
+            fun chooseFolder() {
+                launchPicker { folderPicker.launch(config.tree.takeIf(String::isNotBlank)?.let(Uri::parse)) }
+            }
+            fun saveRecoveryFile() {
+                perform {
+                    val id = if (hasKey) config.keyId else AutomaticBackups.installKey(context)
+                    pendingFileKeyId = id
+                    launchPicker { keyPicker.launch("RUN-Recovery-Key-$id.runkey") }
                 }
-                2 -> {
-                    Text("Save your recovery file", style = MaterialTheme.typography.titleMedium)
-                    Text("It opens your backups after reinstalling or changing phones. Keep it safe and separate from backups.", style = MaterialTheme.typography.bodySmall)
-                    Button(enabled = controlsEnabled, onClick = {
-                        if (hasKey) {
-                            pendingFileKeyId = config.keyId
-                            launchPicker { keyPicker.launch("RUN-Recovery-Key-${config.keyId}.runkey") }
-                        } else perform {
-                            val id = AutomaticBackups.installKey(context)
-                            pendingFileKeyId = id
-                            launchPicker { keyPicker.launch("RUN-Recovery-Key-$id.runkey") }
+            }
+            val allowTour = controlsEnabled && !configurationDamaged && error == null && !advanced &&
+                !showNotifications && !showSchedule && !showRetention && !showKeyInput && !newKeyConfirmation &&
+                importedKeyConfirmation == null && !vaultConsent && !showVaultPin && !confirmRevoke &&
+                !keyExportConsent && pendingExportUri == null && !MaintenanceGate.recoveryRequired
+            SpotlightTour(automaticTour, enabled = allowTour, steps = if (setupComplete) {
+                listOf(TourStep("automatic_setup", "Check your backups", "See the last verified backup and the next scheduled run here."))
+            } else automaticTour.tour.steps)
+
+            val working = busy || backgroundBusy || pendingBackup
+            if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
+            if (reconnectRecovery) TextButton(enabled = controlsEnabled, onClick = { launchPicker { importPicker.launch(arrayOf("*/*")) } }) {
+                Text("Reconnect recovery file")
+            }
+            info?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp)) }
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = if (config.problem.isNotBlank()) MaterialTheme.colorScheme.errorContainer.copy(alpha = .4f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                    .testTag(if (configurationLoaded) "automatic_backup_loaded" else "automatic_backup_loading")
+                    .spotlightTarget(automaticTour, "automatic_setup"),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        !configurationLoaded -> Text("Loading backup settings")
+                        configurationDamaged -> {
+                            Text("Backup setup needs repair", style = MaterialTheme.typography.titleMedium)
+                            Text("Existing backup files are kept.", style = MaterialTheme.typography.bodySmall)
+                            if (hasKey) Button(enabled = controlsEnabled, onClick = { perform { AutomaticBackups.repairConfiguration(context) } }) {
+                                Text("Repair setup")
+                            }
                         }
-                    }) { Text("Save recovery file") }
-                }
-                else -> {
-                    Text("Ready to turn on", style = MaterialTheme.typography.titleMedium)
-                    Text("${backupFrequencyLabel(config.frequency)} · Keep the latest ${config.keep} copies", style = MaterialTheme.typography.bodySmall)
-                    Text("Your recovery file was saved and checked. Keep it safe.", style = MaterialTheme.typography.bodySmall)
-                    if (vaultConfigured && !vaultAuthorized) {
-                        Text("Include private notes with a one-time PIN confirmation.", style = MaterialTheme.typography.bodySmall)
-                        FilledTonalButton(enabled = controlsEnabled, onClick = { vaultConsent = true }) { Text("Include private notes") }
+                        !setupComplete -> {
+                            Text("STEP $step OF 3", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            when (step) {
+                                1 -> {
+                                    Text("Choose where backups go", style = MaterialTheme.typography.titleLarge)
+                                    Text("Pick a folder you can access outside Ayva.", style = MaterialTheme.typography.bodyMedium)
+                                    Button(enabled = controlsEnabled, onClick = ::chooseFolder) { Text("Choose folder") }
+                                }
+                                2 -> {
+                                    Text("Save your recovery file", style = MaterialTheme.typography.titleLarge)
+                                    Text("You’ll need it to restore on another phone. Store it separately from your backups.", style = MaterialTheme.typography.bodyMedium)
+                                    Button(enabled = controlsEnabled, onClick = ::saveRecoveryFile) { Text("Save recovery file") }
+                                }
+                                3 -> {
+                                    Text("Set your schedule", style = MaterialTheme.typography.titleLarge)
+                                    Text("Recovery file saved", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                    BackupScheduleOptions(config.frequency, controlsEnabled, { frequency ->
+                                        perform { AutomaticBackups.configure(context, frequency = frequency) }
+                                    }, { showSchedule = true })
+                                    if (!vaultReady) Button(enabled = controlsEnabled, onClick = { vaultConsent = true }) {
+                                        Text("Authorize private notes")
+                                    } else Button(enabled = controlsEnabled, onClick = { perform {
+                                        AutomaticBackups.acknowledgeKey(context, true, config.keyId)
+                                        AutomaticBackups.enable(context, true)
+                                        info = "Automatic backups are on."
+                                    } }) { Text("Turn on automatic backups") }
+                                }
+                            }
+                            folderName?.let { Text("Folder: $it", style = MaterialTheme.typography.bodySmall) }
+                            if (step == 1) Text("Last backup: None yet", style = MaterialTheme.typography.bodySmall)
+                        }
+                        else -> {
+                            val status = when {
+                                backgroundBusy -> backupProgress
+                                pendingBackup -> "Backup queued"
+                                !vaultReady -> "Private notes need permission"
+                                else -> backupHealth(config, now)
+                            }
+                            Text(status, style = MaterialTheme.typography.titleLarge)
+                            if (backgroundBusy) BackupElapsedLabel()
+                            Text("Last backup: ${backupTime(config.lastSuccess)}", style = MaterialTheme.typography.bodyMedium)
+                            if (config.enabled) {
+                                Text("Next backup: ${backupTime(config.nextDue)} · ${backupFrequencyLabel(config.frequency)}",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                            folderName?.let { Text("Folder: $it", style = MaterialTheme.typography.bodySmall) }
+                            if (config.detail.isNotBlank()) Text(config.detail, style = MaterialTheme.typography.bodySmall)
+                            if (config.problem == "DESTINATION") TextButton(enabled = controlsEnabled, onClick = ::chooseFolder) {
+                                Text("Reconnect folder")
+                            }
+                            if (!vaultReady) FilledTonalButton(enabled = controlsEnabled, onClick = { vaultConsent = true }) {
+                                Text("Authorize private notes")
+                            }
+                        }
                     }
-                    Button(enabled = controlsEnabled && (!vaultConfigured || vaultAuthorized), onClick = { perform {
-                        AutomaticBackups.acknowledgeKey(context, true, config.keyId)
-                        AutomaticBackups.enable(context, true)
-                        info = "Automatic backups are on. The first backup will run when Android allows it."
-                    } }) { Text("Turn on automatic backups") }
                 }
             }
-        } else {
-            SettingsMenuRow(Icons.Default.CloudUpload, "Automatic backups") {
-                Switch(config.enabled, enabled = controlsEnabled, onCheckedChange = { enabled -> perform { AutomaticBackups.enable(context, enabled) } })
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 12.dp)) {
-                Button(enabled = controlsEnabled && (!pendingBackup || config.problem.isNotBlank()), onClick = { perform {
-                    AutomaticBackups.requestNow(context)
-                    info = "Backup requested. Android will start it when storage is available."
-                } }) { Text(if (config.problem.isNotBlank()) "Retry now" else if (pendingBackup) "Waiting to start" else "Back up now") }
-                OutlinedButton(enabled = controlsEnabled, onClick = { if (recentBackups.isNotEmpty()) showBackups = true else backupActions.restore() }) { Text("Restore backup") }
-            }
-            Text(if (vaultConfigured) "Private notes included · Vault stays locked" else "All saved notes included", style = MaterialTheme.typography.bodySmall)
-            SettingsMenuSectionHeader("HOW OFTEN")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(config.frequency.unit == "DAYS" && config.frequency.every == 1,
-                    onClick = { perform { AutomaticBackups.configure(context, frequency = config.frequency.copy(unit = "DAYS", every = 1)) } },
-                    enabled = controlsEnabled, label = { Text("Daily") })
-                FilterChip(config.frequency.unit == "WEEKS" && config.frequency.every == 1,
-                    onClick = { perform { AutomaticBackups.configure(context, frequency = config.frequency.copy(unit = "WEEKS", every = 1)) } },
-                    enabled = controlsEnabled, label = { Text("Weekly") })
-                TextButton(enabled = controlsEnabled, onClick = { showSchedule = true }) { Text("Custom") }
-            }
-            if (!(config.frequency.every == 1 && config.frequency.unit in setOf("DAYS", "WEEKS")))
-                Text(backupFrequencyLabel(config.frequency), style = MaterialTheme.typography.bodySmall)
-            Text("Android may delay a scheduled backup for battery or storage.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (!ready) OutlinedButton(enabled = controlsEnabled, onClick = backupActions.restore, modifier = Modifier.padding(top = 16.dp)) { Text("Restore a backup instead") }
-        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.padding(vertical = 12.dp)) { Text(if (advanced) "Hide advanced options" else "Advanced options") }
-        if (advanced) {
-            SettingsMenuSectionHeader("BACKUP OPTIONS")
-            SettingsMenuRow(Icons.Default.Folder, "Backup folder") {
-                TextButton(enabled = controlsEnabled, onClick = { launchPicker { folderPicker.launch(config.tree.takeIf(String::isNotBlank)?.let(Uri::parse)) } }) { Text("Change") }
-            }
-            if (config.tree.isNotBlank()) Text(Uri.parse(config.tree).lastPathSegment.orEmpty().substringAfterLast('/'), style = MaterialTheme.typography.bodySmall)
-            SettingsMenuRow(Icons.Default.History, "Keep ${config.keep} backups") { TextButton(modifier = Modifier.testTag("automatic_retention"), enabled = controlsEnabled, onClick = { showRetention = true }) { Text("Change") } }
-            SettingsMenuRow(Icons.Default.BatteryChargingFull, "Only while charging") { Switch(config.chargingOnly, enabled = controlsEnabled, onCheckedChange = { perform { AutomaticBackups.configure(context, charging = it) } }) }
-            SettingsMenuRow(Icons.Default.Schedule, "Custom schedule") { TextButton(enabled = controlsEnabled, onClick = { showSchedule = true }) { Text("Edit") } }
-            Text("Old backups are removed only after a new backup verifies. Manual backups are kept.", style = MaterialTheme.typography.bodySmall)
-            SettingsMenuSectionHeader("RECOVERY FILE")
-            SettingsMenuRow(Icons.Default.FileOpen, "Use an existing recovery key") {
-                Row {
-                    TextButton(enabled = controlsEnabled, onClick = { launchPicker { importPicker.launch(arrayOf("*/*")) } }) { Text("Choose file") }
-                    TextButton(enabled = controlsEnabled, onClick = { showKeyInput = true }) { Text("Enter key") }
+
+            if (configurationLoaded && setupComplete && !configurationDamaged) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = controlsEnabled && vaultReady && (!pendingBackup || config.problem.isNotBlank()), onClick = { perform {
+                        AutomaticBackups.requestNow(context)
+                    } }) { Text(if (config.problem.isNotBlank()) "Retry now" else if (pendingBackup) "Waiting to start" else "Back up now") }
+                    OutlinedButton(enabled = controlsEnabled, onClick = backupActions.restore) { Text("Restore backup") }
                 }
+                SettingsMenuSectionHeader("SCHEDULE")
+                SettingsMenuRow(Icons.Default.CloudUpload, "Automatic backups") {
+                    Switch(config.enabled, enabled = controlsEnabled && (config.enabled || vaultReady), onCheckedChange = { enabled ->
+                        perform { AutomaticBackups.enable(context, enabled) }
+                    })
+                }
+                BackupScheduleOptions(config.frequency, controlsEnabled, { frequency ->
+                    perform { AutomaticBackups.configure(context, frequency = frequency) }
+                }, { showSchedule = true })
+            } else {
+                TextButton(enabled = controlsEnabled, onClick = backupActions.restore) { Text("Restore a backup instead") }
             }
-            if (hasKey) {
-                SettingsMenuRow(Icons.Default.PictureAsPdf, "Save recovery PDF") { TextButton(modifier = Modifier.testTag("automatic_recovery_pdf"), enabled = controlsEnabled, onClick = {
-                    pendingPdfKeyId = config.keyId; launchPicker { pdfPicker.launch("RUN-Recovery-Key-${config.keyId}.pdf") }
-                }) { Text("Save") } }
-                SettingsMenuRow(Icons.Default.Description, "Save recovery key file") { TextButton(enabled = controlsEnabled, onClick = {
-                    pendingFileKeyId = config.keyId; launchPicker { keyPicker.launch("RUN-Recovery-Key-${config.keyId}.runkey") }
-                }) { Text("Save") } }
-            }
-            SettingsMenuRow(Icons.Default.Key, if (hasKey) "Replace recovery key" else "Create recovery key") {
-                TextButton(enabled = controlsEnabled, onClick = { if (hasKey) newKeyConfirmation = true else createKey() }) { Text(if (hasKey) "Replace" else "Create") }
-            }
-            if (vaultConfigured || vaultAuthorized) {
-                SettingsMenuSectionHeader("PRIVATE NOTES")
-                Text("Your recovery file can open private notes in the backup. Keep it safe.", style = MaterialTheme.typography.bodySmall)
-                SettingsMenuRow(Icons.Default.Lock, if (vaultAuthorized) "Private notes included" else "Private notes need permission") {
+
+            HorizontalDivider(Modifier.padding(top = 12.dp))
+            TextButton(onClick = { showNotifications = !showNotifications }) { Text(if (showNotifications) "Hide backup notifications" else "Backup notifications") }
+            if (showNotifications) AutomaticBackupNotificationSettings()
+
+            TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced options" else "Advanced options") }
+            if (advanced) {
+                SettingsMenuSectionHeader("BACKUP OPTIONS")
+                SettingsMenuRow(Icons.Default.Folder, "Backup folder") {
+                    TextButton(enabled = controlsEnabled, onClick = { launchPicker { folderPicker.launch(config.tree.takeIf(String::isNotBlank)?.let(Uri::parse)) } }) { Text("Change") }
+                }
+                SettingsMenuRow(Icons.Default.History, "Keep ${config.keep} backups") { TextButton(modifier = Modifier.testTag("automatic_retention"), enabled = controlsEnabled, onClick = { showRetention = true }) { Text("Change") } }
+                SettingsMenuRow(Icons.Default.BatteryChargingFull, "Only while charging") { Switch(config.chargingOnly, enabled = controlsEnabled, onCheckedChange = { perform { AutomaticBackups.configure(context, charging = it) } }) }
+                if (!setupComplete && step < 3) SettingsMenuRow(Icons.Default.Schedule, "Custom schedule") {
+                    TextButton(enabled = controlsEnabled, onClick = { showSchedule = true }) { Text("Edit") }
+                }
+                SettingsMenuSectionHeader("RECOVERY FILE")
+                SettingsMenuRow(Icons.Default.FileOpen, "Use an existing recovery key") {
                     Row {
-                        TextButton(enabled = controlsEnabled && hasKey, onClick = { vaultConsent = true }) { Text(if (vaultAuthorized) "Renew" else "Include") }
-                        if (vaultAuthorized) TextButton(enabled = controlsEnabled, onClick = { confirmRevoke = true }) { Text("Revoke") }
+                        TextButton(enabled = controlsEnabled, onClick = { launchPicker { importPicker.launch(arrayOf("*/*")) } }) { Text("Choose file") }
+                        TextButton(enabled = controlsEnabled, onClick = { showKeyInput = true }) { Text("Enter key") }
                     }
                 }
+                if (hasKey) {
+                    SettingsMenuRow(Icons.Default.PictureAsPdf, "Save recovery PDF") { TextButton(modifier = Modifier.testTag("automatic_recovery_pdf"), enabled = controlsEnabled, onClick = {
+                        pendingPdfKeyId = config.keyId; launchPicker { pdfPicker.launch("RUN-Recovery-Key-${config.keyId}.pdf") }
+                    }) { Text("Save") } }
+                    SettingsMenuRow(Icons.Default.Description, "Save recovery key file") { TextButton(enabled = controlsEnabled, onClick = {
+                        pendingFileKeyId = config.keyId; launchPicker { keyPicker.launch("RUN-Recovery-Key-${config.keyId}.runkey") }
+                    }) { Text("Save") } }
+                }
+                SettingsMenuRow(Icons.Default.Key, if (hasKey) "Replace recovery key" else "Create recovery key") {
+                    TextButton(enabled = controlsEnabled, onClick = { if (hasKey) newKeyConfirmation = true else createKey() }) { Text(if (hasKey) "Replace" else "Create") }
+                }
+                if (vaultConfigured || vaultAuthorized) {
+                    SettingsMenuSectionHeader("PRIVATE NOTES")
+                    Text("Your recovery file can open private notes in the backup. Keep it safe.", style = MaterialTheme.typography.bodySmall)
+                    SettingsMenuRow(Icons.Default.Lock, if (vaultAuthorized) "Private notes included" else "Private notes need permission") {
+                        Row {
+                            TextButton(enabled = controlsEnabled && hasKey, onClick = { vaultConsent = true }) { Text(if (vaultAuthorized) "Renew" else "Include") }
+                            if (vaultAuthorized) TextButton(enabled = controlsEnabled, onClick = { confirmRevoke = true }) { Text("Revoke") }
+                        }
+                    }
+                }
+                Text("$count verified backups", style = MaterialTheme.typography.bodySmall)
+                if (ownershipLimit) Text("Some older copies were kept for manual review.", style = MaterialTheme.typography.bodySmall)
             }
-            Text("$count verified backups managed here.", style = MaterialTheme.typography.bodySmall)
-            if (ownershipLimit) Text("Some older copies were kept for manual review.", style = MaterialTheme.typography.bodySmall)
-            Text("Keep a second copy off this phone. Unsaved text and local recovery snapshots are separate.", style = MaterialTheme.typography.bodySmall)
         }
-        AutomaticBackupNotificationSettings()
-      }
-      if (showBackups) AlertDialog(
-        onDismissRequest = { showBackups = false },
-        title = { Text("Choose backup") },
-        text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            recentBackups.forEachIndexed { index, backup ->
-                OutlinedButton(enabled = !busy && !backgroundBusy && !backupActions.busy,
-                    modifier = Modifier.fillMaxWidth().testTag("automatic_restore_${backup.created}"),
-                    onClick = { showBackups = false; backupActions.restoreFile(Uri.parse(backup.uri)) }) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(backupTime(backup.created))
-                        Text((if (index == 0) "Latest · " else "") + android.text.format.Formatter.formatShortFileSize(context, backup.size), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        } },
-        confirmButton = { TextButton(enabled = !busy && !backgroundBusy && !backupActions.busy, onClick = { showBackups = false; backupActions.restore() }) { Text("Choose another file") } },
-        dismissButton = { TextButton(onClick = { showBackups = false }) { Text("Cancel") } }
-      )
     }
     if (keyExportConsent) AlertDialog(
         onDismissRequest = { keyExportConsent = false; pendingExportUri = null; pendingExportKeyId = null; authorizeWithExport = false },
         title = { Text("Include private notes?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Scheduled backups can include private notes while the vault stays locked.")
+            Text("Allow automatic backups to include private notes.")
             Text("The recovery file opens these notes. Keep it safe.", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = { Button(onClick = { keyExportConsent = false }) { Text("Include and continue") } },
@@ -339,7 +355,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
         properties = DialogProperties(usePlatformDefaultWidth = false),
         onDismissRequest = { confirmRevoke = false },
         title = { Text("Revoke private-note backup access?") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text("The saved vault authorization and pending encrypted copies on this phone will be removed. Future full backups containing private notes will need authorization again. Existing backup files will be kept and can still be opened with their backup recovery key. Revoking access cannot revoke those exported files.") } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text("Future backups need permission again. Pending copies will be discarded. Existing backup files will be kept and still open with their recovery key.") } },
         confirmButton = { TextButton(onClick = {
             confirmRevoke = false
             perform {
@@ -358,7 +374,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
         AlertDialog(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false), onDismissRequest = { showRetention = false }, title = { Text("Maximum backups") }, text = {
             Column { OutlinedTextField(keep, { keep = it.filter(Char::isDigit).take(3) }, label = { Text("Copies to keep · 1–365") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                Text("Lowering the limit takes effect after the next verified backup. At least one copy is always kept.", style = MaterialTheme.typography.bodySmall) }
+                Text("The new limit applies after the next verified backup.", style = MaterialTheme.typography.bodySmall) }
         }, confirmButton = { TextButton(enabled = keep.toIntOrNull() in 1..365, onClick = { showRetention = false; perform { AutomaticBackups.configure(context, keep = keep.toInt()) } }) { Text("Save") } }, dismissButton = { TextButton(onClick = { showRetention = false }) { Text("Cancel") } })
     }
     if (showKeyInput) RecoveryKeyEntryDialog(onDismiss = { showKeyInput = false }) { key ->
@@ -368,7 +384,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
         AlertDialog(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
             properties = DialogProperties(usePlatformDefaultWidth = false), onDismissRequest = { importedKeyConfirmation = null },
             title = { Text("Use a different backup key?") },
-            text = { Text("This replaces the current key and pauses automatic backups. Existing backups still need the current recovery document. Cancel and export it first if you have not kept a copy. Backup files will be kept, and private vault authorization must be renewed.") },
+            text = { Text("This pauses automatic backups. Keep your current recovery file for older backups. You’ll need to authorize private notes again.") },
             confirmButton = { TextButton(enabled = !busy && !backgroundBusy, onClick = {
                 importedKeyConfirmation = null; perform { importKey(credential, confirmed = true) }
             }) { Text("Use imported key") } },
@@ -376,7 +392,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     }
     if (newKeyConfirmation) AlertDialog(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false), onDismissRequest = { newKeyConfirmation = false }, title = { Text("Create a new backup key?") },
-        text = { Text("Automatic backups will pause. Export the new key before enabling them again. Old backups still need the old key and will be kept. Keep every recovery document you still need. Private vault authorization must be renewed.") },
+        text = { Text("This pauses automatic backups. Older backups still need their original key. Save the new key and renew private-note permission before resuming.") },
         confirmButton = { TextButton(onClick = { newKeyConfirmation = false; createKey(replace = true) }) { Text("Create new key") } },
         dismissButton = { TextButton(onClick = { newKeyConfirmation = false }) { Text("Cancel") } })
     createdKeyId?.takeIf { pendingExportUri == null }?.let { keyId ->
@@ -407,7 +423,7 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
     )
     if (vaultConsent) AlertDialog(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false), onDismissRequest = { vaultConsent = false }, title = { Text("Authorize private-note backups?") },
-        text = { Text("Allow scheduled backups to include private notes while the vault stays locked. The recovery file opens these notes. You can revoke access here.") },
+        text = { Text("Allow automatic backups to include private notes while the vault stays locked. Your recovery file can open those notes.") },
         confirmButton = { TextButton(onClick = {
             vaultConsent = false
             val active = ArchiveVaultSecurity.getActiveVaultSubKey()
@@ -422,6 +438,24 @@ fun AutomaticBackupsScreen(nav: NavController, onRestored: () -> Unit = {}) {
         description = "One-time permission for private-note backups. Vault protection stays on.")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BackupScheduleOptions(
+    frequency: BackupFrequency,
+    enabled: Boolean,
+    onChange: (BackupFrequency) -> Unit,
+    onCustom: () -> Unit,
+) {
+    val daily = frequency.unit == "DAYS" && frequency.every == 1
+    val weekly = frequency.unit == "WEEKS" && frequency.every == 1
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(daily, { onChange(frequency.copy(unit = "DAYS", every = 1)) }, enabled = enabled, label = { Text("Daily") })
+        FilterChip(weekly, { onChange(frequency.copy(unit = "WEEKS", every = 1)) }, enabled = enabled, label = { Text("Weekly") })
+        TextButton(enabled = enabled, onClick = onCustom) { Text("Custom") }
+    }
+    if (!daily && !weekly) Text(backupFrequencyLabel(frequency), style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 internal fun RecoveryKeyExportDialog(
     busy: Boolean, error: String?, onExportPdf: () -> Unit, onExportFile: () -> Unit, onDismiss: () -> Unit
@@ -434,8 +468,7 @@ internal fun RecoveryKeyExportDialog(
         title = { Text("Save your recovery key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Your new key is ready. Export it now so you can recover your backups after reinstalling. Keep it separate from your backup folder.")
-                Text("Automatic backups stay off until you save and confirm the key.", style = MaterialTheme.typography.bodySmall)
+                Text("Save this separately from your backups. You’ll need it to restore them.")
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
@@ -475,7 +508,7 @@ internal fun RecoveryKeyEntryDialog(onDismiss: () -> Unit, onConfirm: (String) -
         properties = DialogProperties(usePlatformDefaultWidth = false), onDismissRequest = onDismiss, title = { Text("Backup recovery key") }, text = {
         Column { OutlinedTextField(value, { value = it.take(512); error = null }, label = { Text("RUN-BK1 key") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Text("Enter the key from your exported recovery document. Spaces and line breaks are accepted. This is separate from a private vault recovery phrase.", style = MaterialTheme.typography.bodySmall) }
+            Text("Use the key from your recovery file.", style = MaterialTheme.typography.bodySmall) }
     }, confirmButton = { TextButton(onClick = { try { BackupRecoveryKey.parse(value).use { onConfirm(it.credential()) }; value = "" } catch(e: Exception) { error = e.message } }) { Text("Use key") } }, dismissButton = { TextButton(onClick = { value = ""; onDismiss() }) { Text("Cancel") } })
 }
 
@@ -496,9 +529,9 @@ private fun BackupScheduleDialog(initial: BackupFrequency, onDismiss: () -> Unit
                 val date = Instant.ofEpochMilli(value.anchor).atZone(ZoneOffset.UTC).toLocalDate()
                 TextButton(onClick = { DatePickerDialog(context, { _, y,m,d -> value = value.copy(anchor = LocalDate.of(y,m+1,d).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()) }, date.year,date.monthValue-1,date.dayOfMonth).show() }) { Text("Starting date · $date") }
                 TextButton(onClick = { TimePickerDialog(context, { _,h,m -> value = value.copy(hour=h,minute=m) },value.hour,value.minute,true).show() }) { Text("Preferred time · %02d:%02d".format(value.hour,value.minute)) }
-                Text("Uses device time zone. Monthly schedules keep this day; shorter months use their last day.", style = MaterialTheme.typography.bodySmall)
+                Text("Uses your phone’s time zone.", style = MaterialTheme.typography.bodySmall)
             }
-            Text("Android scheduling is approximate. A delayed job creates one backup, rather than a burst of missed copies.", style = MaterialTheme.typography.bodySmall)
+            Text("Android may delay a scheduled run.", style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = { TextButton(enabled = every.toIntOrNull() in 1..max, onClick = { onSave(value.copy(every = every.toInt(), anchor = if (value.unit == "HOURS" && value != initial) System.currentTimeMillis() else value.anchor)) }) { Text("Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
@@ -511,7 +544,6 @@ private fun AutomaticBackupNotificationSettings() {
     var refresh by remember { mutableIntStateOf(0) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { refresh++ }
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-    SettingsMenuSectionHeader("BACKUP NOTIFICATIONS")
     for (option in BackupNotificationOption.entries) {
         val checked = remember(notifications, option, refresh) { notifications.isEnabled(option) }
         SettingsMenuRow(Icons.Default.Notifications, option.title) {
@@ -521,7 +553,9 @@ private fun AutomaticBackupNotificationSettings() {
             })
         }
     }
-    Text("Android requires a foreground service indicator during a backup. Turning off progress hides the details and progress bar.", style = MaterialTheme.typography.bodySmall)
+    if (!notifications.isEnabled(BackupNotificationOption.PROGRESS)) {
+        Text("Android may still show that a backup is running.", style = MaterialTheme.typography.bodySmall)
+    }
     val permissionMissing = remember(notifications, refresh) { notifications.isPermissionMissing() }
     val blocked = remember(notifications, refresh) {
         BackupNotificationOption.entries.any { notifications.isEnabled(it) && notifications.isBlocked(it) }

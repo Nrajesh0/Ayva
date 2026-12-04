@@ -306,6 +306,9 @@ class RestoreFlowSafetyTest {
             model.prepare(Uri.fromFile(file), password, true)
             await { model.state.value.phase != RestorePhase.CHECKING }
             assertEquals(RestorePhase.REVIEW, model.state.value.phase)
+            model.chooseRestoreMode(false)
+            assertFalse(model.state.value.replace)
+            assertEquals(RestorePhase.REVIEW, model.state.value.phase)
             runBlocking { assertEquals(2, notes.getAllNotesList().size) }
             model.onBackground()
             assertEquals(RestorePhase.ERROR, model.state.value.phase)

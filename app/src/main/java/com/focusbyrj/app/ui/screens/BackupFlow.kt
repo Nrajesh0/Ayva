@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -32,13 +33,18 @@ import com.focusbyrj.app.ui.screens.security.ConfigureRestoredVaultPinDialog
 import com.focusbyrj.app.ui.screens.security.ExportBackupPasswordDialog
 import com.focusbyrj.app.ui.screens.security.RestoreBackupPasswordDialog
 import com.focusbyrj.app.util.backup.BackupRestoreManager
-import kotlinx.coroutines.launch
+import com.focusbyrj.app.util.backup.ManagedBackup
 
-internal data class BackupActions(val export: () -> Unit, val restore: () -> Unit, val busy: Boolean, val restoreFile: (android.net.Uri) -> Unit)
+internal data class BackupActions(val export: () -> Unit, val restore: () -> Unit, val busy: Boolean)
 
 /** The only UI owner of full encrypted export/restore; all other entry points navigate here. */
 @Composable
-internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean = false, content: @Composable (BackupActions) -> Unit) {
+internal fun BackupFlow(
+    onRestored: () -> Unit = {},
+    automaticRestore: Boolean = false,
+    recentBackups: List<ManagedBackup> = emptyList(),
+    content: @Composable (BackupActions) -> Unit,
+) {
     val context = LocalContext.current
     // Backup & Restore State
     var showExportPasswordDialog by remember { mutableStateOf(false) }
@@ -46,7 +52,8 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
     val restore: RestoreBackupViewModel = viewModel()
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val isRestoring = restoreState.phase in setOf(RestorePhase.CHECKING, RestorePhase.APPLYING)
-    var restoreAutomaticHint by remember { mutableStateOf(automaticRestore) }
+    var restoreAutomaticHint by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var showBackupPicker by rememberSaveable { mutableStateOf(false) }
     val backupRevision by com.focusbyrj.app.util.backup.AutomaticBackupStore.revision.collectAsStateWithLifecycle()
     val hasSavedRecoveryKey = remember(backupRevision) { com.focusbyrj.app.util.backup.AutomaticBackupStore(context).hasKey() }
     var requireRecoveryFile by rememberSaveable { mutableStateOf(false) }
@@ -58,7 +65,6 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
     val isExporting = exportState.phase == ManualBackupPhase.SAVING
     var pendingRestoreUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val exportSuccessMetadata = exportState.takeIf { it.phase == ManualBackupPhase.SAVED }?.metadata
-    val coroutineScope = rememberCoroutineScope()
 
     fun finishExport() { pendingPickerId = null; manual.cancel() }
 
@@ -110,13 +116,27 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
         if (uri != null) {
             pendingRestoreUri = uri
             requireRecoveryFile = false
-            restoreAutomaticHint = automaticRestore || hasSavedRecoveryKey || uri.toString().contains("RUN-Auto-")
+            val nameHint = uri.lastPathSegment.orEmpty()
+            restoreAutomaticHint = when {
+                nameHint.contains("RUN-Auto-", ignoreCase = true) -> true
+                nameHint.contains("FocusBackup_", ignoreCase = true) -> false
+                automaticRestore -> true
+                else -> null
+            }
             showRestorePasswordDialog = true
         }
     }
 
 
+    fun chooseBackupFile() {
+        showBackupPicker = false
+        runCatching { importLauncher.launch(arrayOf("*/*")) }.onFailure {
+            Toast.makeText(context, "Could not open the file picker.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     val busy = isPreparing || isExporting || restoreState.phase != RestorePhase.IDLE ||
+        showBackupPicker ||
         showExportVaultPin || showExportPasswordDialog || showRestorePasswordDialog ||
         exportState.phase in setOf(ManualBackupPhase.READY, ManualBackupPhase.PICKER)
     content(BackupActions(
@@ -129,21 +149,43 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             }
         },
         restore = {
-            if (!busy) runCatching { importLauncher.launch(arrayOf("*/*")) }.onFailure {
-                Toast.makeText(context, "No file picker is available to select a backup.", Toast.LENGTH_LONG).show()
+            if (!busy) {
+                if (recentBackups.isNotEmpty()) showBackupPicker = true else chooseBackupFile()
             }
         },
-        busy = busy,
-        restoreFile = { uri ->
-            if (!busy) {
-                pendingRestoreUri = uri
-                restoreAutomaticHint = true
-                requireRecoveryFile = !hasSavedRecoveryKey
-                if (hasSavedRecoveryKey) restore.prepare(uri, null, true)
-                else showRestorePasswordDialog = true
-            }
-        }
+        busy = busy
     ))
+
+    if (showBackupPicker) AlertDialog(
+        onDismissRequest = { showBackupPicker = false },
+        title = { Text("Choose backup") },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                recentBackups.forEachIndexed { index, backup ->
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth().testTag("automatic_restore_${backup.created}"),
+                        onClick = {
+                            showBackupPicker = false
+                            val uri = android.net.Uri.parse(backup.uri)
+                            pendingRestoreUri = uri
+                            restoreAutomaticHint = true
+                            requireRecoveryFile = !hasSavedRecoveryKey
+                            if (hasSavedRecoveryKey) restore.prepare(uri, null, true)
+                            else showRestorePasswordDialog = true
+                        },
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(backupTime(backup.created))
+                            val size = android.text.format.Formatter.formatShortFileSize(context, backup.size)
+                            Text(if (index == 0) "Latest · $size" else size, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = ::chooseBackupFile) { Text("Choose another file") } },
+        dismissButton = { TextButton(onClick = { showBackupPicker = false }) { Text("Cancel") } },
+    )
 
     if (showExportVaultPin) {
         ArchiveVaultUnlockDialog(
@@ -151,7 +193,7 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             onVerify = { ArchiveVaultSecurity.verifyPasscodeAsync(context, it) },
             onSuccess = { showExportVaultPin = false; showExportPasswordDialog = true },
             title = "Unlock for this backup",
-            description = "Enter your vault PIN here to include private notes. You do not need to leave this screen or disable the vault. This does not authorize automatic backups."
+            description = "Enter your vault PIN to include private notes in this backup."
         )
     }
     if (showExportPasswordDialog) {
@@ -185,8 +227,7 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(exportState.message ?: if (isPreparing) "Preparing encrypted backup" else "Saving backup file")
                 BackupElapsedLabel()
-                Text(if (isPreparing) "Keep RUN open during preparation. Vault protection stays on."
-                    else "Success appears after the saved file verifies.", style = MaterialTheme.typography.bodySmall)
+                if (isPreparing) Text("Keep Ayva open.", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = {},
             dismissButton = { TextButton(onClick = {
@@ -204,8 +245,8 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             title = { Text("Encrypted backup ready") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 exportState.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Text("If you use the vault, it remains locked. Choose where to save the verified encrypted archive. You will need your manual backup password to restore it.")
-                Text("This temporary encrypted copy expires after 10 minutes. Cancelling discards it without changing your saved data.", style = MaterialTheme.typography.bodySmall)
+                Text("Choose where to save your backup. Keep the password for restore.")
+                Text("Save within 10 minutes.", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { Button(onClick = {
                 val request = manual.chooseLocation()
@@ -229,8 +270,10 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             icon = { Icon(Icons.Filled.Security, contentDescription = null, tint = Color(0xFF10B981)) },
             title = { Text("Backup Saved Successfully") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Your backup was saved and read back successfully, matching the verified encrypted archive. Restore it with your manual backup password, not your vault PIN. Keep that password safe.\n\n• Notes: ${meta.noteCount}\n• Tasks: ${meta.taskCount}\n• Plans: ${meta.planCount}\n• Habits: ${meta.habitCount}\n• Drill Sessions: ${meta.drillCount}\n• App Restrictions: ${meta.restrictionCount}")
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Backup verified. Use its password to restore.")
+                    Text("${meta.noteCount} notes · ${meta.taskCount} tasks · ${meta.habitCount} habits")
+                    Text("${meta.planCount} plans · ${meta.drillCount} drill sessions · ${meta.restrictionCount} app rules", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
@@ -262,18 +305,18 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
 
     if (showRestorePasswordDialog && pendingRestoreUri != null) {
         val uri = pendingRestoreUri!!
-        fun start(credential: String?, replace: Boolean) {
+        fun start(credential: String?) {
             if (!showRestorePasswordDialog) return
             showRestorePasswordDialog = false
-            restore.prepare(uri, credential, replace)
+            restore.prepare(uri, credential, true)
         }
         RestoreBackupPasswordDialog(
             isRestoring = isRestoring,
             onDismiss = { showRestorePasswordDialog = false; pendingRestoreUri = null },
             automaticDefault = restoreAutomaticHint,
             hasSavedKey = hasSavedRecoveryKey && !requireRecoveryFile,
-            onSavedKey = { start(null, it) },
-            onConfirm = { credential, replace -> start(credential, replace) }
+            onSavedKey = { start(null) },
+            onConfirm = { credential -> start(credential) }
         )
     }
     LaunchedEffect(restoreState.phase) {
@@ -291,7 +334,7 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             } }, confirmButton = {},
             dismissButton = { if (restoreState.phase == RestorePhase.CHECKING) TextButton(onClick = { restore.cancel() }) { Text("Cancel") } }
         )
-        RestorePhase.REVIEW -> RestoreReviewDialog(restoreState, restore::acceptReview) { restore.cancel() }
+        RestorePhase.REVIEW -> RestoreReviewDialog(restoreState, restore::chooseRestoreMode, restore::acceptReview) { restore.cancel() }
         RestorePhase.UNLOCK_SAVED_KEY, RestorePhase.UNLOCK -> {
             ArchiveVaultUnlockDialog(
                 onDismiss = { restore.cancel(); ArchiveVaultSecurity.lockVault() },
@@ -311,12 +354,11 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
             onDismissRequest = { pendingRestoreUri = null; restore.cancel() },
             title = { Text("Restore complete") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (restoreState.replace) "Backup restored. Review any notices below." else "Additional copies were imported.")
+                if (!restoreState.replace) Text("Copies imported.")
                 restoreState.metadata?.let {
                     Text("${it.noteCount} notes · ${it.taskCount} tasks · ${it.habitCount} habits")
                     it.warnings.forEach { warning -> Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
-                Text("Your backup file was kept.", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { Button(onClick = { pendingRestoreUri = null; restore.cancel() }) { Text("Done") } }
         )
@@ -351,18 +393,38 @@ internal fun BackupFlow(onRestored: () -> Unit = {}, automaticRestore: Boolean =
 
 /** Shared confirmation surface: opening/checking a file never authorizes replacement. */
 @Composable
-internal fun RestoreReviewDialog(state: RestoreState, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun RestoreReviewDialog(
+    state: RestoreState,
+    onModeChange: (Boolean) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var showOptions by rememberSaveable { mutableStateOf(!state.canReplace) }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
             onDismissRequest = { onDismiss() },
             title = { Text(if (state.replace) "Restore this snapshot?" else "Import extra copies?") },
             text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Backup: ${backupTime(state.createdAt)}")
+                if (state.createdAt > 0) Text(backupTime(state.createdAt), style = MaterialTheme.typography.titleSmall)
                 Text("${state.notes} notes · ${state.tasks} tasks")
-                state.scope.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Text(if (state.replace) "Included records, attachments and settings will match this backup. Later changes in those categories will be replaced."
-                    else "Adds copies of notes, tasks and habits. Existing chat and drill results are kept on ID conflicts. Backed-up settings are applied. Importing again adds more copies.")
-                Text("A recovery point is saved before applying changes. Your backup file is kept.", style = MaterialTheme.typography.bodySmall)
-                Text("Active drills end. Incomplete routine rewards are not resumed. Phone permissions, backup-folder access and device security keys stay on this phone.", style = MaterialTheme.typography.bodySmall)
+                Text(if (state.replace) "Replaces current data in the categories included in this backup."
+                    else "Adds copies of records and applies settings from the backup.")
+                Text("Ayva saves a recovery point before continuing.", style = MaterialTheme.typography.bodySmall)
+                if (state.canReplace) {
+                    TextButton(onClick = { showOptions = !showOptions }) {
+                        Text(if (showOptions) "Hide restore options" else "Other restore options")
+                    }
+                    if (showOptions) {
+                        FilterChip(state.replace, { onModeChange(true) }, label = { Text("Restore snapshot") })
+                        FilterChip(!state.replace, { onModeChange(false) }, label = { Text("Add as copies") })
+                    }
+                } else Text("This backup can only be imported as copies.", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "Hide details" else "What’s included") }
+                if (showDetails) {
+                    state.scope.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (!state.replace) Text("Importing again adds more copies. Existing chat and drill results are kept on ID conflicts.", style = MaterialTheme.typography.bodySmall)
+                    Text("Active drills end. Incomplete routine rewards aren’t resumed. Phone permissions, folder access and device keys stay on this phone.", style = MaterialTheme.typography.bodySmall)
+                }
             } },
             confirmButton = { Button(onClick = onConfirm) { Text(if (state.replace) "Restore backup" else "Import copies") } },
             dismissButton = { TextButton(onClick = { onDismiss() }) { Text("Cancel") } }

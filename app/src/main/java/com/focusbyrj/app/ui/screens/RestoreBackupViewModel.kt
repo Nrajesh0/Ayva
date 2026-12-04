@@ -21,7 +21,8 @@ internal data class RestoreState(
     val metadata: BackupRestoreManager.BackupMetadata? = null,
     val scope: List<String> = emptyList(),
     val message: String? = null, val needsRecoveryFile: Boolean = false, val needsBackupFile: Boolean = false,
-    val recoveryPending: Boolean = false
+    val recoveryPending: Boolean = false,
+    val canReplace: Boolean = true,
 )
 
 /** Credentials never enter saved state. Verified preparation and one-use authorization stay in this session. */
@@ -66,7 +67,7 @@ internal class RestoreBackupViewModel(
     private fun prepareChecked(uri: Uri, credential: String?) {
         val request = generation
         val capability = authorization
-        mutable.value = RestoreState(RestorePhase.CHECKING, message = "Checking backup password")
+        mutable.value = RestoreState(RestorePhase.CHECKING, message = "Checking backup")
         operation = viewModelScope.launch(BackupProgress { message ->
             mutable.update { if (request == generation && it.phase == RestorePhase.CHECKING) it.copy(message = message) else it }
         }) {
@@ -87,13 +88,12 @@ internal class RestoreBackupViewModel(
                 owned = BackupRestoreManager.prepareRestore(getApplication(), uri, secret).getOrThrow()
                 ensureActive()
                 if (request != generation) return@launch
-                require(!replace || checkNotNull(owned).canReplace) {
-                    "This backup is missing required collections. Choose Import copies and select the backup again."
-                }
                 prepared = owned; owned = null
                 val value = checkNotNull(prepared)
+                replace = replace && value.canReplace
                 mutable.value = RestoreState(RestorePhase.REVIEW, value.noteCount, value.taskCount, replace,
-                    value.manifest?.optLong("createdAt", 0) ?: 0, scope = RestoreReviewScope.describe(checkNotNull(value.manifest)))
+                    value.manifest?.optLong("createdAt", 0) ?: 0, scope = RestoreReviewScope.describe(checkNotNull(value.manifest)),
+                    canReplace = value.canReplace)
                 expiration = viewModelScope.launch {
                     delay(600_000)
                     if (request == generation && mutable.value.phase in setOf(RestorePhase.REVIEW, RestorePhase.UNLOCK, RestorePhase.SETUP_PIN))
@@ -114,6 +114,13 @@ internal class RestoreBackupViewModel(
                     needsBackupFile = error is BackupRestoreManager.BackupSourceUnavailableException)
             } finally { owned?.close() }
         }
+    }
+
+    fun chooseRestoreMode(replaceCurrent: Boolean) {
+        val review = mutable.value
+        if (review.phase != RestorePhase.REVIEW || (replaceCurrent && !review.canReplace)) return
+        replace = replaceCurrent
+        mutable.value = review.copy(replace = replaceCurrent)
     }
 
     fun acceptReview() {

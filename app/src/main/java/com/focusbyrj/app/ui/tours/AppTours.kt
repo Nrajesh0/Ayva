@@ -163,19 +163,19 @@ internal object AppTours {
             "settings_data",
             listOf(
                 TourStep(
-                    "manual_backup",
-                    "Save a full backup",
-                    "Manual backups include records and attachments. Keep the file and its password safe.",
+                    "automatic_backup",
+                    "Set up automatic backups",
+                    "Choose a folder and schedule here. Keep the recovery file for restore.",
                 ),
                 TourStep(
-                    "automatic_backup",
-                    "Back up on a schedule",
-                    "Save encrypted backups automatically. Keep the recovery file safe; Android may delay a run.",
+                    "manual_backup",
+                    "Save a backup now",
+                    "Create a one-time encrypted backup with its own password.",
                 ),
                 TourStep(
                     "recovery_tools",
-                    "Snapshots stay on this phone",
-                    "Recovery tools include safety snapshots. They recover records, but do not contain attachment files.",
+                    "More recovery tools",
+                    "Find safety snapshots, backup verification, saved drafts and storage.",
                 ),
             ),
         )
@@ -188,7 +188,7 @@ internal object AppTours {
                 TourStep(
                     "automatic_setup",
                     "Follow the setup steps",
-                    "Choose a folder, save your recovery file and turn backups on. Your recovery file is different from your vault PIN.",
+                    "Choose a folder, save your recovery file, then pick a schedule.",
                 )
             ),
         )

@@ -216,7 +216,7 @@ class ManualBackupUiTest {
             compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(picker.requestCode, Activity.RESULT_OK,
                 Intent().setData(Uri.parse("content://run.manual.ui.tests/backup"))) }
             compose.waitUntil(30_000) { compose.onAllNodesWithText("Backup Saved Successfully").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Your backup was saved and read back successfully", substring = true).performScrollTo()
+            compose.onNodeWithText("Backup verified. Use its password to restore.").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Done").assertIsDisplayed()
             captureDialog("manual-backup-saved-small-large-text")
             compose.onNodeWithText("Done").performClick()

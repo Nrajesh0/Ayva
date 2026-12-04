@@ -205,10 +205,9 @@ class SettingsNavigationRecoveryTest {
         var checked by mutableStateOf(false)
         var applies = 0
         compose.setContent { FocusByRjTheme {
-            if (!checked) RestoreBackupPasswordDialog(false, {}, onConfirm = { _, replace ->
-                assertTrue(replace); checked = true
-            }) else RestoreReviewDialog(RestoreState(RestorePhase.REVIEW, notes = 2, tasks = 3),
-                onConfirm = { applies++ }, onDismiss = { checked = false })
+            if (!checked) RestoreBackupPasswordDialog(false, {}, onConfirm = { checked = true })
+            else RestoreReviewDialog(RestoreState(RestorePhase.REVIEW, notes = 2, tasks = 3),
+                onModeChange = {}, onConfirm = { applies++ }, onDismiss = { checked = false })
         } }
         compose.onNodeWithText("Backup password").performTextInput("password123")
         compose.onNodeWithText("Check backup").performClick()
@@ -224,20 +223,25 @@ class SettingsNavigationRecoveryTest {
     }
 
     @Test @Config(sdk=[34]) fun missingPasswordCannotProceedAndImportingCopiesNeedsAnExplicitModeChange() {
-        val calls = mutableListOf<Pair<String,Boolean>>()
+        var credential by mutableStateOf<String?>(null)
+        var replace by mutableStateOf(true)
+        val applied = mutableListOf<Boolean>()
         compose.setContent { FocusByRjTheme {
-            RestoreBackupPasswordDialog(false, {}, onConfirm = { p, replace -> calls += p to replace })
+            if (credential == null) RestoreBackupPasswordDialog(false, {}, onConfirm = { credential = it })
+            else RestoreReviewDialog(RestoreState(RestorePhase.REVIEW, replace = replace),
+                onModeChange = { replace = it }, onConfirm = { applied += replace }, onDismiss = {})
         } }
-        compose.onNodeWithText("Check backup").performClick()
-        compose.runOnIdle { assertTrue(calls.isEmpty()) }
+        compose.onNodeWithText("Check backup").assertIsNotEnabled()
         compose.onNodeWithText("Backup password").performTextInput("password123")
         compose.onNodeWithText("Check backup").performClick()
-        compose.runOnIdle { assertEquals(listOf("password123" to true), calls) }
+        compose.runOnIdle { assertEquals("password123", credential); assertTrue(applied.isEmpty()) }
+        compose.onNodeWithText("Restore backup").assertIsDisplayed()
         compose.onNodeWithText("Other restore options").performClick()
-        compose.onNodeWithTag("restore_replace_mode").performClick()
-        compose.onNodeWithText("Adds extra records and applies backed-up settings.").assertExists()
-        compose.onNodeWithText("Check backup").performClick()
-        compose.runOnIdle { assertEquals("password123" to false, calls.last()) }
+        compose.onNodeWithText("Add as copies").performClick()
+        compose.onNodeWithText("Adds copies of records and applies settings from the backup.").assertExists()
+        compose.runOnIdle { assertTrue(applied.isEmpty()) }
+        compose.onNodeWithText("Import copies").performClick()
+        compose.runOnIdle { assertEquals(listOf(false), applied) }
     }
 
     @Test fun aNonAlignedTemporaryUnlockValueStopsAtTheMaximum() {

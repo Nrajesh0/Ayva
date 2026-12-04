@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -179,17 +176,19 @@ fun ExportBackupPasswordDialog(
 fun RestoreBackupPasswordDialog(
     isRestoring: Boolean,
     onDismiss: () -> Unit,
-    automaticDefault: Boolean = false,
+    automaticDefault: Boolean? = false,
     hasSavedKey: Boolean = false,
-    onSavedKey: ((Boolean) -> Unit)? = null,
-    onConfirm: (password: String, cleanRestore: Boolean) -> Unit
+    onSavedKey: (() -> Unit)? = null,
+    onConfirm: (credential: String) -> Unit
 ) {
     var password by remember { mutableStateOf("") }
+    var recoveryKey by remember { mutableStateOf("") }
+    var fileCredential by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
-    var automatic by remember { mutableStateOf(automaticDefault) }
+    var recoveryMethod by remember { mutableStateOf(automaticDefault) }
+    val automatic = recoveryMethod == true
     var savedKey by remember { mutableStateOf(hasSavedKey) }
-    var replace by remember { mutableStateOf(true) }
-    var advanced by remember { mutableStateOf(false) }
+    var showKeyEntry by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -197,65 +196,79 @@ fun RestoreBackupPasswordDialog(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             importing = true
+            fileCredential = null
+            recoveryKey = ""
             scope.launch {
                 try {
-                    password = withContext(Dispatchers.IO) { BackupRecoveryDocuments.read(context, uri).use { it.credential() } }
-                    automatic = true; savedKey = false; error = null
+                    fileCredential = withContext(Dispatchers.IO) { BackupRecoveryDocuments.read(context, uri).use { it.credential() } }
+                    error = null
+                    showKeyEntry = false
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { error = "Could not open that recovery file. Choose your saved PDF or .runkey file." }
+                catch (_: Exception) { error = "Could not open that file. Choose the recovery PDF or .runkey file." }
                 finally { importing = false }
             }
         }
     }
+    val enabled = !isRestoring && !importing
+    val useSavedKey = automatic && savedKey && hasSavedKey && onSavedKey != null
+    val checkEnabled = enabled && recoveryMethod != null && (useSavedKey ||
+        if (automatic) fileCredential != null || recoveryKey.isNotBlank() else password.isNotBlank())
     AlertDialog(
         modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        onDismissRequest = { if (!isRestoring && !importing) onDismiss() },
-        title = { Text("Open backup") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        onDismissRequest = { if (enabled) onDismiss() },
+        title = { Text("Unlock backup") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(automatic, { automatic = true; error = null }, label = { Text("Automatic") })
-                FilterChip(!automatic, { automatic = false; error = null }, label = { Text("Manual") })
+                FilterChip(recoveryMethod == false, { recoveryMethod = false; error = null; visible = false }, enabled = enabled, label = { Text("Password") })
+                FilterChip(automatic, { recoveryMethod = true; error = null; visible = false }, enabled = enabled, label = { Text("Recovery file") })
             }
-            if (automatic && savedKey && hasSavedKey && onSavedKey != null) {
-                Text("Use the recovery key saved on this phone.", style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = { savedKey = false }) { Text("Use another recovery key") }
-            } else {
-                if (automatic) {
-                    FilledTonalButton(enabled = !importing && !isRestoring, onClick = {
-                        runCatching { picker.launch(arrayOf("*/*")) }.onFailure { error = "No file picker is available." }
-                    }) { Text(if (importing) "Reading recovery file…" else "Choose recovery file") }
-                    Text("Your saved PDF or .runkey file.", style = MaterialTheme.typography.bodySmall)
+            if (recoveryMethod == null) {
+                Text("Use a recovery file for automatic backups or a password for manual backups.")
+            } else if (useSavedKey) {
+                Text("Use the recovery key saved on this phone.")
+                TextButton(enabled = enabled, onClick = { savedKey = false }) { Text("Use another recovery file") }
+            } else if (automatic) {
+                FilledTonalButton(enabled = enabled, onClick = {
+                    runCatching { picker.launch(arrayOf("*/*")) }.onFailure { error = "Could not open the file picker." }
+                }) { Text(if (importing) "Reading file…" else if (fileCredential == null) "Choose recovery file" else "Choose another file") }
+                if (fileCredential != null) {
+                    Text("Recovery file ready", style = MaterialTheme.typography.bodySmall)
+                } else if (!showKeyEntry) {
+                    TextButton(enabled = enabled, onClick = { showKeyEntry = true }) { Text("Enter key instead") }
                 }
-                OutlinedTextField(password, { password = it; error = null },
-                    label = { Text(if (automatic) "Or enter recovery key" else "Backup password") },
+                if (hasSavedKey && onSavedKey != null) {
+                    TextButton(enabled = enabled, onClick = { savedKey = true; showKeyEntry = false; error = null }) {
+                        Text("Use key on this phone")
+                    }
+                }
+            }
+            if (recoveryMethod == false || (automatic && showKeyEntry)) {
+                OutlinedTextField(
+                    value = if (automatic) recoveryKey else password,
+                    onValueChange = { if (automatic) recoveryKey = it else password = it; error = null },
+                    label = { Text(if (automatic) "Recovery key" else "Backup password") },
                     visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = { IconButton(onClick = { visible = !visible }) {
                         Icon(if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show or hide credential")
-                    } }, enabled = !importing && !isRestoring, singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (!automatic) Text("Use the password you chose when saving this backup.", style = MaterialTheme.typography.bodySmall)
-            }
-            Text(if (replace) "Restore snapshot · no extra copies" else "Import as extra copies", style = MaterialTheme.typography.titleSmall)
-            TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide restore options" else "Other restore options") }
-            if (advanced) {
-                Row(Modifier.fillMaxWidth().testTag("restore_replace_mode").toggleable(replace, role = Role.Checkbox, onValueChange = { replace = it }), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(replace, onCheckedChange = null)
-                    Text("Restore snapshot", Modifier.weight(1f))
-                }
-                Text(if (replace) "Current data will be replaced after confirmation." else "Adds extra records and applies backed-up settings.", style = MaterialTheme.typography.bodySmall)
+                    } },
+                    enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
-        confirmButton = { Button(enabled = !isRestoring && !importing, onClick = {
-            if (automatic && savedKey && hasSavedKey && onSavedKey != null) onSavedKey(replace)
+        confirmButton = { Button(enabled = checkEnabled, onClick = {
+            if (useSavedKey) onSavedKey?.invoke()
             else try {
-                require(password.isNotBlank()) { if (automatic) "Choose your recovery file or enter its key." else "Enter the backup password." }
-                val secret = if (automatic) BackupRecoveryKey.parse(password).use { it.credential() } else password
-                onConfirm(secret, replace)
-            } catch (e: Exception) { error = e.message ?: "Check your recovery key." }
+                val credential = if (automatic) fileCredential ?: BackupRecoveryKey.parse(recoveryKey).use { it.credential() }
+                    else password
+                onConfirm(credential)
+            } catch (e: Exception) {
+                error = e.message ?: "Check your recovery key."
+            }
         }) { Text("Check backup") } },
-        dismissButton = { TextButton(enabled = !importing && !isRestoring, onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(enabled = enabled, onClick = onDismiss) { Text("Cancel") } }
     )
 }
 

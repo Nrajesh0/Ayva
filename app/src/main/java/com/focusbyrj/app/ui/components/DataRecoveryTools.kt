@@ -78,13 +78,12 @@ import java.io.File
                         }
                     })
                 }
-                Text(if (MaintenanceGate.recoveryRequired) "Original recovery files are kept until repair succeeds." else "No interrupted restore needs repair. Your saved data is unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (MaintenanceGate.recoveryRequired) "Ayva keeps the original files until repair succeeds." else "No interrupted restore found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             "backup" -> {
                 FeatureGroup("Check an archive") {
-                    FeatureRow("Choose encrypted backup", "Use its password or exported backup recovery key", Icons.Default.FolderOpen, enabled = !busy, onClick = { chooseBackup() })
+                    FeatureRow("Choose encrypted backup", "Check the file without restoring it", Icons.Default.FolderOpen, enabled = !busy, onClick = { chooseBackup() })
                 }
-                Text("Verification checks the authenticated contents, structure and attachment hashes. It does not restore data or replace anything in the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             "storage" -> {
                 FeatureGroup("On this device") {
@@ -96,7 +95,6 @@ import java.io.File
                 FeatureGroup("Safe cleanup") {
                     FeatureRow("Expired temporary exports", "Remove shared files older than one hour", Icons.Default.CleaningServices, enabled = !busy, onClick = { cleanup = true })
                 }
-                Text("External file-picker backups are not included. Cleanup keeps attachments, databases, drafts and recovery points.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -110,7 +108,6 @@ import java.io.File
                 Text("Recovery key", style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !busy, onClick = { runCatching { keyPicker.launch(arrayOf("*/*")) }.onFailure { result = "No file picker is available." } }) { Text("Import") }
             }
-            Text("The file is read only. No data is restored.", style = MaterialTheme.typography.bodySmall)
             result?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }, confirmButton = { TextButton(enabled = !busy && password.isNotBlank(), onClick = {
@@ -127,7 +124,7 @@ import java.io.File
             } finally { busy = false; inventory() }
         }
     }) { Text(if (busy) "Checking…" else "Verify") } }, dismissButton = { TextButton(enabled = !busy, onClick = { source = null; password = "" }) { Text("Cancel") } }) }
-    if (cleanup) AlertDialog(onDismissRequest = { cleanup = false }, title = { Text("Clean expired exports?") }, text = { Text("Only temporary shared exports older than the app's expiry period will be removed. Recent shares, attachments, drafts, and backups are kept.") }, confirmButton = {
+    if (cleanup) AlertDialog(onDismissRequest = { cleanup = false }, title = { Text("Clean expired exports?") }, text = { Text("Ayva removes expired temporary shares and keeps your backups and app data.") }, confirmButton = {
         TextButton(onClick = { cleanup = false; busy = true; scope.launch {
             try { withContext(Dispatchers.IO) { com.focusbyrj.app.ui.screens.notes.ArticleExporterHelper.pruneStaleExportFiles(File(context.cacheDir, "exports")) }; result = "Expired temporary exports cleaned." }
             catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; result = e.message }
