@@ -91,7 +91,7 @@ val launchTabOptions = listOf(
     LaunchTabOption("dashboard", "Focus (Apps)", Icons.Filled.Home, "App blocker & active focus timer"),
     LaunchTabOption("todos", "To-Do (Tasks)", Icons.Filled.CheckCircle, "Tasks, checklists & occasions"),
     LaunchTabOption("empty", "Notes", Icons.Filled.EditNote, "Notes, attachments & archive"),
-    LaunchTabOption("time", "Time (Stats)", Icons.Filled.DateRange, "Screen time insights & heatmaps"),
+    LaunchTabOption("bills", "Bills", com.focusbyrj.app.ui.navigation.Screen.Bills.icon, "Bill dates, cards & renewals"),
     LaunchTabOption("account", "Account", Icons.Filled.Person, "Profile, rank & trophy achievements")
 )
 
@@ -304,7 +304,7 @@ fun SettingsScreen(navController: NavController, category: SettingsCategory = Se
                 )
                 HorizontalDivider(Modifier.padding(start = 54.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .05f))
                 SettingsMenuSectionHeader("STARTUP & PROGRESS")
-                val currentTabOption = launchTabOptions.find { it.route == defaultStartTab } ?: launchTabOptions.first()
+                val currentTabOption = launchTabOptions.find { it.route == com.focusbyrj.app.ui.navigation.MainNavigation.launchTab(defaultStartTab) } ?: launchTabOptions.first()
                 SettingsDropdownRow(
                     icon = currentTabOption.icon,
                     title = "Default Launch Tab",

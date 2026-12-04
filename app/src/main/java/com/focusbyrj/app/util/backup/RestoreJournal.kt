@@ -9,6 +9,8 @@ import androidx.room.withTransaction
 import com.focusbyrj.app.FocusApplication
 import com.focusbyrj.app.data.note.ArchiveVaultSecurity
 import com.focusbyrj.app.data.note.NoteDatabase
+import com.focusbyrj.app.data.bills.BillsStore
+import com.focusbyrj.app.service.BillReminders
 import com.focusbyrj.app.util.assistant.AssistantPlanningArchive
 import com.focusbyrj.app.data.note.LatestNotesCache
 import kotlinx.coroutines.NonCancellable
@@ -157,6 +159,7 @@ internal object RestoreJournal {
         if (root.optBoolean("vaultChange")) File(context.filesDir, "vault_change_" + UUID.fromString(root.getString("id"))).deleteRecursively()
         marker(context).delete()
         MaintenanceGate.recovered()
+        if (root.has("bills")) runCatching { BillReminders.afterRestore(context) }
     }
 
     private suspend fun recoverLocked(app: Context, announce: Boolean = false) {
@@ -258,6 +261,7 @@ internal object RestoreJournal {
             if (files.isNull(name)) null else Base64.decode(files.getString(name), Base64.NO_WRAP)
         }
         AssistantPlanningArchive.recover(focusApp, AssistantPlanningArchive.Recovery(bytes))
+        if (root.has("bills")) BillsStore.recover(app, root.optJSONObject("bills"))
         ArchiveVaultSecurity.lockVault()
         LatestNotesCache.clear()
         com.focusbyrj.app.data.drill.DrillSessionRepository.invalidateCache()
@@ -415,7 +419,10 @@ internal object RestoreJournal {
         if (!drillOnly && !vaultChange) AssistantPlanningArchive.captureRecovery(app as FocusApplication).bytes.forEach { (name, bytes) -> assistant.put(name, bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: JSONObject.NULL) }
         return JSONObject().put("version", 1).put("id", UUID.randomUUID().toString())
             .put("drillOnly", drillOnly).put("databases", data).put("preferences", prefs).put("assistant", assistant)
-            .apply { if (drillSessionId != null) put("drillSessionId", drillSessionId) }
+            .apply {
+                if (drillSessionId != null) put("drillSessionId", drillSessionId)
+                if (!drillOnly && !vaultChange) put("bills", BillsStore.recovery(app) ?: JSONObject.NULL)
+            }
     }
     private fun decode(value: JSONArray): Any? = when (value.getString(0)) {
         "n" -> null; "l" -> value.getLong(1); "d" -> value.getDouble(1)

@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.focusbyrj.app.FocusApplication
 import com.focusbyrj.app.data.FocusSchedule
+import com.focusbyrj.app.data.bills.Bill
+import com.focusbyrj.app.data.bills.BillKind
+import com.focusbyrj.app.data.bills.BillsStore
 import com.focusbyrj.app.data.chat.ActiveDrillStateEntity
 import com.focusbyrj.app.data.chat.AyvaChatDatabase
 import com.focusbyrj.app.data.note.*
@@ -40,6 +43,23 @@ class BackupCoverageRegressionTest {
     }
     private fun image(text:String) = File(app.filesDir,"keep_images/${UUID.randomUUID()}.jpg").also {
         EncryptedMediaStorage.writeEncryptedBytes(it,text.toByteArray())
+    }
+
+    @Test fun portableRestoreRollsBackBillsOnFailureAndRestoresOnRetry() = runBlocking {
+        val saved = Bill(kind = BillKind.CARD, title = "Travel", lastFour = "0096")
+        BillsStore.save(app, saved, null)
+        val file = archive()
+        val current = saved.copy(title = "Current card")
+        BillsStore.save(app, current, saved)
+        try {
+            RestoreJournal.checkpointHook = { if (it == "before_commit") error("Simulated restore interruption") }
+            assertTrue(BackupRestoreManager.restoreEncryptedBackup(app, Uri.fromFile(file), password, true).isFailure)
+            assertEquals(listOf(current), BillsStore.snapshot(app))
+        } finally {
+            RestoreJournal.checkpointHook = null
+        }
+        BackupRestoreManager.restoreEncryptedBackup(app, Uri.fromFile(file), password, true).getOrThrow()
+        assertEquals(listOf(saved), BillsStore.snapshot(app))
     }
 
     @Test fun personalizationProfilePinsAndDisabledScheduleSurviveSnapshotRestore() = runBlocking {

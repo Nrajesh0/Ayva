@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
 import com.focusbyrj.app.R
+import com.focusbyrj.app.data.bills.BillKind
 import com.focusbyrj.app.service.HabitReceiver
 import com.focusbyrj.app.service.TaskReminderReceiver
 
@@ -35,7 +36,7 @@ internal object ReminderPrivacy {
         }
         active.filter {
             it.notification.group in setOf(HabitReceiver.HABITS_GROUP_KEY, TaskReminderReceiver.TASKS_GROUP_KEY) ||
-                it.notification.channelId == "planned_work"
+                it.notification.channelId == "planned_work" || BillKind.entries.any { kind -> kind.channel == it.notification.channelId }
         }.forEach { entry ->
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
                     context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {

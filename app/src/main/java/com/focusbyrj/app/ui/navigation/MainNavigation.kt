@@ -4,15 +4,18 @@ import android.content.Intent
 
 /** The launch picker, dock and external entry points share the same destinations. */
 internal object MainNavigation {
-    val tabs = listOf(Screen.Dashboard, Screen.Todos, Screen.Empty, Screen.Time, Screen.Account)
+    val tabs = listOf(Screen.Dashboard, Screen.Todos, Screen.Empty, Screen.Bills, Screen.Account)
     private val routes =
         tabs.map { it.route }.toSet() +
             SettingsRoutes.all +
             setOf(Screen.Schedules.route, Screen.AddRestriction.route, Screen.Habits.route)
 
-    fun destination(route: String?): String? {
-        val resolved = if (route == Screen.EmptyTab.route) Screen.Time.route else route
-        return resolved?.takeIf { it in routes }
+    private val billDetail = Regex("bills/item/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+    fun destination(route: String?): String? = when {
+        route == "empty_tab" || route == "time" -> Screen.Bills.route
+        route != null && (route in routes || billDetail.matches(route)) -> route
+        else -> null
     }
 
     fun launchTab(saved: String?): String =
@@ -20,7 +23,8 @@ internal object MainNavigation {
             ?: Screen.Dashboard.route
 
     fun isSensitive(route: String?): Boolean =
-        route == Screen.Empty.route || route in SettingsRoutes.sensitive
+        route == Screen.Empty.route || route == Screen.Bills.route || route?.startsWith("bills/") == true ||
+            route in SettingsRoutes.sensitive
 }
 
 /** One user request, consumed before dispatch so recreation cannot repeat an editor action. */

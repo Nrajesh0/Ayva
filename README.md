@@ -29,6 +29,7 @@ application lives in this repository under the project name **Ayva**.
 | App blocking | Manual app rules, scheduled routines, strict/soft blocking and usage-based limits, using a direct system overlay. |
 | Focus and planning | Focus countdowns, activity tracking, tasks, reminders, recurring tasks and checklists. |
 | Habits | Goals, schedules, reminders and daily progress tracking. |
+| Bills | Offline reminders for card due dates, subscriptions, bills and installments. Card records contain a nickname, optional bank and last four digits. Subscription prices and installment progress are entered manually. |
 | Notes and private archive | Rich notes with attachments, encrypted storage and a PIN-protected private archive. Optional PIN-free archiving lets you add protected notes while the vault stays locked; viewing or unarchiving still requires authorization. |
 | Backup and restore | Password-protected manual backups, scheduled encrypted backups, a portable recovery file, backup verification and restore progress. Snapshot restore replaces backed-up app data after review; importing extra copies is a separate choice. |
 | Ayva assistant | On-device conversation for supported task, habit, focus, routine and settings actions, with clarification, previews and guarded undo where supported. |

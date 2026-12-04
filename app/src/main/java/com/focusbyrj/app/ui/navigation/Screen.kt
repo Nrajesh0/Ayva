@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.ReceiptLong
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Dashboard : Screen("dashboard", "Focus", Icons.Filled.Home)
@@ -39,7 +40,6 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Todos : Screen("todos", "Todos", Icons.Filled.CheckCircle)
     object Habits : Screen("habits", "Habits", Icons.Filled.Schedule)
     object Empty : Screen("empty", "Notes", Icons.AutoMirrored.Filled.StickyNote2)
-    object Time : Screen("time", "Screen Time", Icons.Filled.Schedule)
-    object EmptyTab : Screen("empty_tab", "Empty", Icons.Filled.CropSquare)
+    object Bills : Screen("bills", "Bills", Icons.Filled.ReceiptLong)
     object PreferencesHub : Screen("preferences_hub", "Preferences", Icons.Filled.Settings)
 }

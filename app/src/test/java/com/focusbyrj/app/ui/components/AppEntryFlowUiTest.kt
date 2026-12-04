@@ -82,11 +82,32 @@ class AppEntryFlowUiTest {
     }
 
     @Test
-    fun theFourthTabOpensScreenTimeInsteadOfABlankPage() {
+    fun theFourthTabOpensBills() {
         launch()
-        compose.onNodeWithTag("tab_time").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Screen Time", substring = false).assertIsDisplayed()
+        compose.onNodeWithTag("tab_bills").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Bills", substring = false).assertIsDisplayed()
         compose.onNodeWithTag("tab_empty_tab").assertDoesNotExist()
+    }
+
+    @Test
+    fun billsCanSaveAMetadataOnlyCardThroughTheNormalAddFlow() {
+        launch()
+        compose.onNodeWithTag("tab_bills").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Add bill or card").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Add bill or card").performClick()
+        compose.onNodeWithText("Card", substring = false).performClick()
+        compose.onNodeWithText("Nickname").performTextInput("Travel card")
+        compose.onNodeWithText("Last four digits (optional)").performTextInput("0906")
+        compose.onNodeWithText("Save", substring = false).performClick()
+        compose.waitUntil(5_000) {
+            com.focusbyrj.app.data.bills.BillsStore.snapshot(app).any { it.title == "Travel card" }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Cards", substring = false).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Cards", substring = false).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Travel card").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Travel card").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -124,13 +145,13 @@ class AppEntryFlowUiTest {
     }
 
     @Test
-    fun screenTimeIsHonouredAsTheLaunchPreference() {
+    fun legacyScreenTimeLaunchPreferenceOpensBills() {
         app.getSharedPreferences("focus_app_prefs", 0)
             .edit()
             .putString("default_start_tab", "time")
             .commit()
         launch()
-        compose.onNodeWithText("Screen Time", substring = false).assertIsDisplayed()
+        compose.onNodeWithText("Bills", substring = false).assertIsDisplayed()
     }
 
     @Test

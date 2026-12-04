@@ -15,6 +15,7 @@ class ReminderClockReceiver : BroadcastReceiver() {
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                 try {
                     if (alarmAccessChanged) {
+                        BillReminders.enqueue(context)
                         com.focusbyrj.app.util.AlarmPermissionRecovery.reconcile(context)
                     } else {
                         ReminderReconcileWorker.enqueue(context.applicationContext, restoreAbsolute = false)

@@ -36,6 +36,7 @@ import com.focusbyrj.app.util.FocusEconomyManager
 import com.focusbyrj.app.util.FocusStatsManager
 import com.focusbyrj.app.util.HabitAlarmScheduler
 import com.focusbyrj.app.util.TaskReminderHelper
+import com.focusbyrj.app.data.bills.BillsStore
 import com.focusbyrj.app.util.assistant.AssistantPlanningArchive
 import com.focusbyrj.app.util.assistant.AssistantStateLock
 import kotlinx.coroutines.sync.withLock
@@ -309,6 +310,7 @@ object BackupRestoreManager {
                 }
                 put("tasks", taskArray)
                 put("assistantPlanning", assistantPlanning)
+                put("bills", BillsStore.export(app))
 
                 // Habits
                 val habitArray = JSONArray()
@@ -1241,6 +1243,7 @@ object BackupRestoreManager {
             installPreparedMedia(preparedMedia)
             RestoreJournal.checkpoint("media")
             AssistantPlanningArchive.restore(app, assistantPlanning, taskIdMapping, cleanRestore)
+            BillsStore.restore(app, rootJson.optJSONObject("bills"), replace = cleanRestore)
             com.focusbyrj.app.util.AyvaTalkEngine.resetConversation()
 
             val refreshWarnings = mutableListOf<String>()
@@ -1366,6 +1369,7 @@ object BackupRestoreManager {
     }
 
     private fun validateRestoreManifest(root: JSONObject) {
+        if (root.has("bills")) BillsStore.decode(root.getJSONObject("bills"))
         if (root.optInt("version", 1) >= 3) requireCompleteReplacement(root)
         if (root.has("earnedRewards")) RewardArchive.decode(root.getJSONArray("earnedRewards"))
         if (root.has("vocabulary")) VocabularyArchive.validate(root.getJSONObject("vocabulary"))

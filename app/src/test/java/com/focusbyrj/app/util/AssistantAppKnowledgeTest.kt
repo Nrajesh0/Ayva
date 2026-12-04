@@ -92,7 +92,7 @@ class AssistantAppKnowledgeTest {
         val style = AssistantPreferences.find("notification style")!!
         assertEquals(listOf("Notification Only", "Both"), style.values)
         assertEquals("Both", AssistantPreferences.validate(style.key, style.type, "Floating Bar"))
-        assertEquals(listOf("dashboard", "todos", "empty", "time", "account"), AssistantPreferences.find("launch tab")!!.values)
+        assertEquals(listOf("dashboard", "todos", "empty", "bills", "account"), AssistantPreferences.find("launch tab")!!.values)
         for (key in listOf("soft_lock_duration", "soft_unlock_duration", "auto_hide_duration_sec", "bubble_hidden_opacity", "app_theme_mode", "default_start_tab")) {
             val spec = AssistantPreferences.specs.first { it.key == key }
             val before = AssistantPreferences.read(context, spec)

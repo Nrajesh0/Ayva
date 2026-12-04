@@ -67,7 +67,7 @@ class SettingsOwnershipTest {
 
     @Test fun launchTabNamesMatchTheTabsUsersSeeAndAmbiguousRequestsNeedClarification() {
         val spec = AssistantPreferences.specs.single { it.key == "default_start_tab" }
-        mapOf("Focus" to "dashboard", "Tasks" to "todos", "Notes" to "empty", "Screen Time" to "time", "Profile" to "account").forEach { (name, route) ->
+        mapOf("Focus" to "dashboard", "Tasks" to "todos", "Notes" to "empty", "Bills" to "bills", "Profile" to "account").forEach { (name, route) ->
             assertEquals(route, AssistantPreferences.extractValue(spec, "set launch tab to $name"))
         }
         assertNull(AssistantPreferences.extractValue(spec, "set launch tab to Notes or Tasks"))

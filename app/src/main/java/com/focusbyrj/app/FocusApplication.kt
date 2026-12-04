@@ -141,6 +141,7 @@ class FocusApplication : Application(), ImageLoaderFactory {
         AutoBackupScheduler.schedule(this, ioScope)
         runCatching { com.focusbyrj.app.util.backup.AutomaticBackups.schedule(this) }
         runCatching { com.focusbyrj.app.util.WorkSessionReminders.retry(this) }
+        runCatching { com.focusbyrj.app.service.BillReminders.start(this) }
     }
 
     val database by lazy { 

@@ -1,0 +1,42 @@
+Bills service icons
+
+Service marks identify user-selected subscription providers. The marks belong to their respective owners.
+Artwork sourced from Simple Icons (CC0-1.0) and Dashboard Icons (Apache-2.0).
+Source snapshots and original paths:
+
+spotify: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/spotify.svg
+netflix: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/netflix.svg
+youtube: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/youtube.svg
+prime: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/amazon-prime.svg
+google_one: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/google-one.svg
+apple_music: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/apple-music.svg
+icloud: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/icloud.svg
+swiggy: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/swiggy.svg
+zomato: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/zomato.svg
+audible: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/audible.svg
+crunchyroll: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/crunchyroll.svg
+dropbox: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/dropbox.svg
+game_pass: https://raw.githubusercontent.com/homarr-labs/dashboard-icons/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/xbox-game-pass.svg
+apple_tv: https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/appletv.svg
+jiohotstar: https://github.com/arpitdevelop/jiohotstar-clone/blob/499246da918e95e968ded05916282415adb9d641/assets/app-icons/original-icon.png (MIT repository, JioHotstar mark)
+The MIT License (MIT)
+
+Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -31,6 +31,7 @@ its original portable recovery credential is needed to reconnect it.
 | --- | --- |
 | Notes, archive/trash, checklists, labels and formatting | Saved records plus referenced image/audio/drawing/embedded attachment bytes |
 | Tasks, completed history, planning, schedules, restrictions, habits/logs | Supported saved records, graph mappings, pause state and enabled/disabled choices |
+| Bills | Card reminders, subscriptions, other bills, installment plans, and completed cycles. Alarms and snoozes are device-local. Older backups without this collection preserve existing Bills records. |
 | Vocabulary | Saved/custom entries, learned/mastered/bookmarked state and identity/source mappings |
 | Drill/chat | Completed results and saved transcript/card payloads; restore ends active drills and invalidates stale live sessions after durable commit |
 | Assistant/profile/settings | Explicit portable allowlist, personalization, profile pins, chat update/color choices, supported widget preferences and planning state |

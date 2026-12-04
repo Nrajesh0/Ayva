@@ -25,6 +25,7 @@ class ReminderReconcileWorker(context: Context, parameters: WorkerParameters) : 
                 android.util.Log.w("ReminderReconcile", "Could not restore $label", error)
             }
         }
+        attempt("bill reminders") { BillReminders.reconcile(app) }
         attempt("daily summaries") { DailySummaryReceiver.scheduleDailySummaries(app) }
         attempt("drill reminders") { AptitudeReminderReceiver.scheduleDrillReminders(app) }
         attempt("habit reminders") {

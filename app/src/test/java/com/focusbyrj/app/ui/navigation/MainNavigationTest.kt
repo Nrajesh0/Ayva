@@ -19,13 +19,14 @@ class MainNavigationTest {
             launchTabOptions.map { it.route }.toSet(),
         )
         launchTabOptions.forEach { assertEquals(it.route, MainNavigation.launchTab(it.route)) }
-        assertFalse(MainNavigation.tabs.contains(Screen.EmptyTab))
+        assertEquals(Screen.Bills, MainNavigation.tabs[3])
     }
 
     @Test
     fun legacyBlankAndUnknownDestinationsHaveSafeFallbacks() {
-        assertEquals("time", MainNavigation.launchTab("empty_tab"))
-        assertEquals("time", MainNavigation.destination("empty_tab"))
+        assertEquals("bills", MainNavigation.launchTab("empty_tab"))
+        assertEquals("bills", MainNavigation.launchTab("time"))
+        assertEquals("bills", MainNavigation.destination("empty_tab"))
         assertEquals("dashboard", MainNavigation.launchTab("not_a_page"))
         assertNull(MainNavigation.destination("settings_data?restore=true"))
         assertEquals(

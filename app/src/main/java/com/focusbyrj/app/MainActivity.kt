@@ -120,7 +120,6 @@ import com.focusbyrj.app.ui.screens.SchedulesScreen
 import com.focusbyrj.app.ui.screens.SecurityScreen
 import com.focusbyrj.app.ui.screens.SettingsScreen
 import com.focusbyrj.app.ui.screens.SubscriptionScreen
-import com.focusbyrj.app.ui.screens.TimeScreen
 import com.focusbyrj.app.ui.theme.BorderGlass
 import com.focusbyrj.app.ui.theme.FocusByRjTheme
 import com.focusbyrj.app.ui.viewmodels.FocusViewModel
@@ -664,7 +663,8 @@ fun MainAppScreen(
                 )
                 val notesEditingState by notesViewModel.editingState.collectAsStateWithLifecycle()
                 val isEditingNote = currentDestination?.route == Screen.Empty.route && notesEditingState != null
-                if (currentDestination?.route !in hideBottomBarRoutes && currentDestination?.route?.startsWith("settings_") != true && !isSessionActive && !isEditingNote) {
+                if (currentDestination?.route !in hideBottomBarRoutes && currentDestination?.route?.startsWith("settings_") != true &&
+                    currentDestination?.route?.startsWith("bills/") != true && !isSessionActive && !isEditingNote) {
                     FocusBottomBar(
                         items = items,
                         currentDestination = currentDestination,
@@ -857,25 +857,47 @@ fun MainAppScreen(
                     )
                 }
 
-                composable(Screen.EmptyTab.route) {
-                    LaunchedEffect(Unit) {
-                        navController.navigate(Screen.Time.route) {
-                            popUpTo(Screen.EmptyTab.route) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                }
-                composable(Screen.Time.route) {
+                composable(Screen.Bills.route) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         MainTopBar(
-                            title = "Screen Time",
-                            isDashboard = false,
+                            title = "Bills",
                             activeStreakDays = activeStreakDays,
                             economyProfile = economyProfile,
                             navController = navController
                         )
-                        TimeScreen()
+                        com.focusbyrj.app.ui.screens.bills.BillsScreen(
+                            open = { navController.navigate("bills/item/$it") },
+                            library = { navController.navigate("bills/library/${it.name}") },
+                            add = { navController.navigate("bills/add/${it.name}") },
+                        )
                     }
+                }
+                composable("bills/library/{kind}") { entry ->
+                    val kind = com.focusbyrj.app.data.bills.BillKind.valueOf(checkNotNull(entry.arguments?.getString("kind")))
+                    com.focusbyrj.app.ui.screens.bills.BillsLibrary(
+                        kind,
+                        back = { navController.popBackStack() },
+                        add = { navController.navigate("bills/add/${kind.name}") },
+                        open = { navController.navigate("bills/item/$it") },
+                    )
+                }
+                composable("bills/add/{kind}") { entry ->
+                    val kind = com.focusbyrj.app.data.bills.BillKind.valueOf(checkNotNull(entry.arguments?.getString("kind")))
+                    com.focusbyrj.app.ui.screens.bills.BillEditor(kind) { navController.popBackStack() }
+                }
+                composable("bills/edit/{id}") { entry ->
+                    com.focusbyrj.app.ui.screens.bills.ExistingBillEditor(checkNotNull(entry.arguments?.getString("id"))) {
+                        navController.popBackStack()
+                    }
+                }
+                composable("bills/item/{id}") { entry ->
+                    val id = checkNotNull(entry.arguments?.getString("id"))
+                    com.focusbyrj.app.ui.screens.bills.BillDetail(
+                        id,
+                        back = { navController.popBackStack() },
+                        edit = { navController.navigate("bills/edit/$id") },
+                        open = { navController.navigate("bills/item/$it") },
+                    )
                 }
                 composable(Screen.AddRestriction.route) {
                     AddRestrictionScreen(navController, viewModel)

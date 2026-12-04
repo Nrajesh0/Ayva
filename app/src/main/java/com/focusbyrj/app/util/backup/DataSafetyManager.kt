@@ -7,6 +7,7 @@
 
 package com.focusbyrj.app.util.backup
 
+import com.focusbyrj.app.data.bills.BillsStore
 import com.focusbyrj.app.util.assistant.AssistantPlanningArchive
 import com.focusbyrj.app.util.assistant.AssistantStateLock
 import kotlinx.coroutines.sync.withLock
@@ -518,6 +519,7 @@ object DataSafetyManager {
             }
             require(!root.has("assistantPlanningRecovery")) { "This snapshot preserved damaged planning storage. Its encrypted recovery bytes were retained; choose a snapshot with readable plans before restoring." }
             val assistantPlanning = root.optJSONObject("assistantPlanning")
+            val bills = if (root.has("bills")) root.getJSONObject("bills").also(BillsStore::decode) else null
             if (focusDb != null) {
                 AssistantPlanningArchive.preflight(context, assistantPlanning, clean = false)
                 assistantRecovery = AssistantPlanningArchive.captureRecovery(context)
@@ -800,6 +802,7 @@ object DataSafetyManager {
                         }
                     }
                     AssistantPlanningArchive.restore(context, assistantPlanning, taskIds, clean = false)
+                    totalRestored += BillsStore.restore(context, bills, replace = false)
                 }
             }
 
@@ -880,6 +883,7 @@ object DataSafetyManager {
             put("createdAt", System.currentTimeMillis())
             put("noteCount", notes.size)
             if (context != null && focusDb != null) {
+                put("bills", BillsStore.export(context))
                 try { put("assistantPlanning", AssistantPlanningArchive.export(context)) }
                 catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
