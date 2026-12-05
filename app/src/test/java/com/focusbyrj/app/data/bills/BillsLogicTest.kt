@@ -88,5 +88,15 @@ class BillsLogicTest {
         assertEquals(19_900L, trial.occurrence(2)?.amount)
     }
 
+    @Test fun cardArtworkKeepsSavedPresetsAndMatchesProductNamesWithinTheSelectedBank() {
+        val old = Bill(kind = BillKind.CARD, title = "Travel", bank = "HDFC Bank", cardProduct = "millennia")
+        assertEquals("hdfc_millennia", CardArts.resolve(old).id)
+        assertEquals("hdfc_pixel_go", CardArts.resolve(old.copy(title = "HDFC Pixel Go", cardProduct = "")).id)
+        assertEquals("idfc_millennia", CardArts.resolve(old.copy(title = "Millennia", bank = "IDFC FIRST Bank", cardProduct = "")).id)
+        assertEquals("axis_ace", CardArts.resolve(old.copy(title = "AXIS ACE Everyday", bank = "Axis", cardProduct = "")).id)
+        assertFalse(CardArts.resolve(old.copy(title = "HDFC Millennia", cardProduct = BANK_COLOURS)).id == "hdfc_millennia")
+        assertTrue(CardArts.forBank("American Express").isNotEmpty())
+    }
+
     private fun date(value: String) = LocalDate.parse(value)
 }

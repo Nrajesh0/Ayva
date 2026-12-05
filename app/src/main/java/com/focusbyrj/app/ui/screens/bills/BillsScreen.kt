@@ -65,7 +65,7 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
     val today = todayForBills()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbars = remember { SnackbarHostState() }
+    var payment by remember { mutableStateOf<BillPaymentReceipt?>(null) }
     val manager = context.getSystemService(NotificationManager::class.java)
     var notificationsAllowed by remember { mutableStateOf(manager.areNotificationsEnabled()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -79,21 +79,14 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
 
     BillItems { records ->
         var agenda by remember { mutableStateOf(emptyList<BillOccurrence>()) }
-        var outsidePeriod by remember { mutableStateOf<BillOccurrence?>(null) }
         LaunchedEffect(records, today, nextPerItem) {
-            val (visible, next) = withContext(Dispatchers.Default) {
-                val visible = BillsAgenda.open(records, today, !nextPerItem)
-                val next = if (visible.isEmpty() && !nextPerItem) {
-                    BillsAgenda.open(records, today, thisMonth = false).firstOrNull()
-                } else null
-                visible to next
-            }
-            agenda = visible
-            outsidePeriod = next
+            agenda = withContext(Dispatchers.Default) { BillsAgenda.open(records, today, !nextPerItem) }
         }
-        val overdue = agenda.takeWhile { it.due.isBefore(today) }
-        val upcoming = agenda.drop(overdue.size)
-        val spotlight = overdue.firstOrNull() ?: upcoming.firstOrNull() ?: outsidePeriod
+        val monthEnd = YearMonth.from(today).atEndOfMonth()
+        val visibleAgenda = if (nextPerItem) agenda else agenda.takeWhile { it.due <= monthEnd }
+        val overdue = visibleAgenda.takeWhile { it.due.isBefore(today) }
+        val upcoming = visibleAgenda.drop(overdue.size)
+        val spotlight = overdue.firstOrNull() ?: upcoming.firstOrNull()
         val done = remember(records, today) {
             records.flatMap { bill ->
                 bill.completions.filter { YearMonth.from(it.recorded) == YearMonth.from(today) }.map { bill to it }
@@ -102,16 +95,7 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
 
         fun complete(item: BillOccurrence) {
             scope.launch(Dispatchers.Main.immediate) {
-                var receipt: BillCompletion? = null
-                if (!billWrite(context) {
-                    receipt = BillsStore.complete(context, item.bill.id, item.number, item.due, today)
-                }) return@launch
-                val saved = receipt ?: return@launch
-                val next = item.bill.copy(completions = item.bill.completions + saved).next(today)
-                val message = if (next == null) "Payment recorded" else "Recorded · next ${shortBillDate(next.due)}"
-                if (snackbars.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
-                    billWrite(context) { BillsStore.undo(context, item.bill.id, saved) }
-                }
+                recordBillPayment(context, item, today)?.let { payment = it }
             }
         }
 
@@ -133,21 +117,35 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
                     }
                 }
 
-                if (spotlight == null) {
-                    item("empty") {
+                payment?.let { confirmed ->
+                    item("confirmed-payment") {
+                        val next = confirmed.nextDue(today)?.takeIf { nextPerItem || YearMonth.from(it) == YearMonth.from(today) }
+                        BillPaymentConfirmation(confirmed, next, showBillName = true, onUndo = {
+                            scope.launch {
+                                if (billWrite(context) { BillsStore.undo(context, confirmed.bill.id, confirmed.completion) } &&
+                                    payment == confirmed) payment = null
+                            }
+                        }, onDismiss = { payment = null })
+                    }
+                }
+                item("spotlight") {
+                    if (spotlight == null) {
                         Surface(shape = BillPanelShape, color = MaterialTheme.colorScheme.surface) {
-                            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(20.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 BillGlyph(BillKind.BILL)
-                                Text(if (records.isEmpty()) "Keep track of what’s due" else "Nothing due in this view",
-                                    style = MaterialTheme.typography.titleLarge)
+                                val title = when {
+                                    records.isEmpty() -> "Keep track of what’s due"
+                                    nextPerItem -> "Nothing upcoming"
+                                    done.isNotEmpty() -> "All caught up this month"
+                                    else -> "Nothing due this month"
+                                }
+                                Text(title, style = MaterialTheme.typography.titleLarge)
                                 if (records.isEmpty()) Text("Add a card, subscription, bill, or installment.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 else if (!nextPerItem) TextButton(onClick = { nextPerItem = true }) { Text("See next per item") }
                             }
                         }
-                    }
-                } else {
-                    item("spotlight-${spotlight.key}") {
+                    } else {
                         AgendaSpotlight(spotlight, today, overdue.size, { open(spotlight.bill.id) }) { complete(spotlight) }
                     }
                 }
@@ -213,7 +211,7 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
                     }
                     if (showDone) items(done, key = { "done-${it.first.id}-${it.second.number}" }) { (bill, receipt) ->
                         BillRow(bill.title, "Done · ${shortBillDate(receipt.recorded)}", bill.kind, { open(bill.id) },
-                            service = bill.service, modifier = Modifier.animateItem())
+                            service = bill.service, modifier = Modifier.animateItem(), card = bill.takeIf { it.kind == BillKind.CARD })
                     }
                 }
                 if (!nextPerItem) {
@@ -235,7 +233,6 @@ internal fun BillsScreen(open: (String) -> Unit, library: (BillKind) -> Unit, ad
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) { Icon(Icons.Default.Add, "Add bill or card") }
-            SnackbarHost(snackbars, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 78.dp))
         }
     }
     if (addSheet) ModalBottomSheet(onDismissRequest = { addSheet = false }) {
@@ -261,10 +258,12 @@ private fun AgendaSpotlight(item: BillOccurrence, today: LocalDate, overdue: Int
                 style = MaterialTheme.typography.labelLarge, color = if (overdue == 0) colors.primary else colors.error)
             Row(Modifier.fillMaxWidth().clickable(onClick = open), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                BillGlyph(bill.kind, bill.service, bill.title)
+                if (bill.kind == BillKind.CARD) BillCardThumb(bill) else BillGlyph(bill.kind, bill.service, bill.title)
                 Column(Modifier.weight(1f)) {
                     Text(bill.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(item.dateLabel(today), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    val date = item.dateLabel(today)
+                    val supporting = if (bill.lastFour.isBlank()) date else "$date · •• ${bill.lastFour}"
+                    Text(supporting, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
                 item.amount?.let { Text(billMoney(it, bill.currency), style = MaterialTheme.typography.titleMedium) }
             }
@@ -294,7 +293,7 @@ private fun AgendaRow(
         if (bill.kind == BillKind.SUBSCRIPTION) it + billPeriod(bill.repeat) else it
     }
     BillRow(bill.title, meta, bill.kind, open, modifier, bill.service, amount,
-        attention = item.due.isBefore(today))
+        attention = item.due.isBefore(today), card = bill.takeIf { it.kind == BillKind.CARD })
 
 }
 
@@ -397,7 +396,8 @@ internal fun BillsLibrary(kind: BillKind, back: () -> Unit, add: () -> Unit, ope
                     }
                     BillRow(bill.title, detail + if (bill.lastFour.isBlank()) "" else " · •• ${bill.lastFour}", kind,
                         { open(bill.id) }, Modifier.animateItem(), bill.service,
-                        if (kind == BillKind.SUBSCRIPTION) (bill.next(today)?.amount ?: bill.amount)?.let { billMoney(it, bill.currency) + billPeriod(bill.repeat) } else null)
+                        if (kind == BillKind.SUBSCRIPTION) (bill.next(today)?.amount ?: bill.amount)?.let { billMoney(it, bill.currency) + billPeriod(bill.repeat) } else null,
+                        card = bill.takeIf { kind == BillKind.CARD })
                 }
             }
         }

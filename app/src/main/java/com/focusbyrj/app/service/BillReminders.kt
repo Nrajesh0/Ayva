@@ -24,8 +24,10 @@ import com.focusbyrj.app.data.bills.BillKind
 import com.focusbyrj.app.data.bills.BillOccurrence
 import com.focusbyrj.app.data.bills.BillRepeat
 import com.focusbyrj.app.data.bills.BillsStore
+import com.focusbyrj.app.data.bills.CardArts
 import com.focusbyrj.app.data.bills.SubscriptionCatalog
 import com.focusbyrj.app.data.bills.billMoney
+import com.focusbyrj.app.data.bills.cardReminderImage
 import com.focusbyrj.app.util.ReminderPrivacy
 import com.focusbyrj.app.util.backup.MaintenanceGate
 import java.time.Instant
@@ -303,6 +305,17 @@ internal object BillReminders {
             .setContentText(bill.title + suffix).setShowWhen(false).setOnlyAlertOnce(true)
             .setContentIntent(open).setAutoCancel(true).setGroup(GROUP)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        if (bill.kind == BillKind.CARD) {
+            try {
+                val art = CardArts.resolve(bill)
+                builder.setLargeIcon(cardReminderImage(art, thumbnail = true))
+                builder.setStyle(NotificationCompat.BigPictureStyle()
+                    .bigPicture(cardReminderImage(art, thumbnail = false))
+                    .setSummaryText(bill.title))
+            } catch (_: Exception) {
+                android.util.Log.w("BillReminders", "Could not draw card reminder artwork")
+            }
+        }
         if (bill.kind == BillKind.SUBSCRIPTION) {
             val brand = SubscriptionCatalog.find(bill.service)?.icon
             if (brand != null) androidx.appcompat.content.res.AppCompatResources.getDrawable(context, brand)?.let { builder.setLargeIcon(it.toBitmap(96, 96)) }

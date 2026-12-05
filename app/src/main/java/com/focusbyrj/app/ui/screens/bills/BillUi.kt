@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,11 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -170,6 +165,7 @@ internal fun BillRow(
     service: String = "",
     value: String? = null,
     attention: Boolean = false,
+    card: Bill? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     Surface(
@@ -178,7 +174,8 @@ internal fun BillRow(
         color = MaterialTheme.colorScheme.surface,
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            BillGlyph(kind, service, if (kind == BillKind.SUBSCRIPTION) title else "")
+            if (card == null) BillGlyph(kind, service, if (kind == BillKind.SUBSCRIPTION) title else "")
+            else BillCardThumb(card)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -211,30 +208,6 @@ internal fun BillPage(title: String, back: () -> Unit, actions: @Composable RowS
     }
 }
 
-private val cardPalettes = listOf(
-    listOf(Color(0xff0c1725), Color(0xff233b61), Color(0xff567da7)),
-    listOf(Color(0xff0b1d19), Color(0xff194a40), Color(0xff539883)),
-    listOf(Color(0xff27191a), Color(0xff53313a), Color(0xffa77974)),
-    listOf(Color(0xff271d13), Color(0xff5c4831), Color(0xffbe9e63)),
-    listOf(Color(0xff1d152c), Color(0xff45355c), Color(0xff9282b3)),
-)
-
-internal data class CardProduct(
-    val id: String, val bank: String, val name: String, val palette: List<Color>, val motif: Int,
-)
-
-private val cardProducts = listOf(
-    CardProduct("millennia", "HDFC Bank", "HDFC Millennia", listOf(Color(0xff253e97), Color(0xff25305f)), 0),
-    CardProduct("regalia_gold", "HDFC Bank", "HDFC Regalia Gold", listOf(Color(0xff59432a), Color(0xff242121)), 2),
-    CardProduct("sbi_cashback", "SBI Card", "SBI Cashback", listOf(Color(0xff007d78), Color(0xff17364b)), 1),
-    CardProduct("simplyclick", "SBI Card", "SBI SimplyCLICK", listOf(Color(0xff325f9a), Color(0xff43285b)), 3),
-    CardProduct("axis_ace", "Axis Bank", "Axis ACE", listOf(Color(0xff80324f), Color(0xff2f243f)), 2),
-    CardProduct("amazon_pay", "ICICI Bank", "Amazon Pay ICICI", listOf(Color(0xff54432d), Color(0xff27262e)), 3),
-    CardProduct("coral", "ICICI Bank", "ICICI Coral", listOf(Color(0xff923b35), Color(0xff432340)), 1),
-)
-
-internal fun cardProductsFor(bank: String) = cardProducts.filter { it.bank.equals(bank, ignoreCase = true) }
-
 internal fun BillOccurrence.dateLabel(today: LocalDate): String = when {
     isTrial -> "Trial ends · ${shortBillDate(due)}"
     bill.autoPay && due < today -> "Check autopay · ${shortBillDate(due)}"
@@ -248,65 +221,34 @@ internal fun BillKind.recordLabel() = when (this) {
 }
 
 @Composable
+internal fun BillCardThumb(bill: Bill) {
+    val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
+    Canvas(Modifier.size(width = 55.dp, height = 35.dp).clip(RoundedCornerShape(6.dp))
+        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))) {
+        drawCardArt(art)
+    }
+}
+
+@Composable
 internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: String? = null, compact: Boolean = false) {
-    val paletteIndex = when {
-        bill.bank.contains("HDFC", true) -> 0
-        bill.bank.contains("SBI", true) -> 1
-        bill.bank.contains("Axis", true) -> 2
-        bill.bank.contains("ICICI", true) || bill.bank.contains("Amex", true) -> 3
-        bill.bank.contains("Kotak", true) -> 4
-        else -> Math.floorMod(bill.bank.lowercase().hashCode(), cardPalettes.size)
-    }
-    val product = cardProductsFor(bill.bank).firstOrNull {
-        it.id == bill.cardProduct || bill.cardProduct.isEmpty() && it.name.equals(bill.title, ignoreCase = true)
-    }
-    val palette = if (bill.design == 0 && product != null) product.palette
-        else cardPalettes[(paletteIndex + bill.design) % cardPalettes.size]
-    val motif = product?.motif ?: paletteIndex
-    Box(
-        modifier.clip(BillPanelShape).background(Brush.linearGradient(palette))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), BillPanelShape),
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.04f), Color.Transparent, Color.Black.copy(alpha = 0.16f))))
-            for (line in 0..20) {
-                val offset = line * h / 22
-                val curve = Path().apply {
-                    moveTo(w * (0.3f + paletteIndex * 0.04f), h + offset)
-                    when (motif) {
-                        1 -> quadraticTo(w * 0.68f, -h * 0.35f + offset, w * 1.1f, h * 0.34f + offset)
-                        2 -> {
-                            lineTo(w * 0.74f, h * 0.42f + offset)
-                            lineTo(w * 1.08f, h * 0.65f + offset)
-                        }
-                        3 -> quadraticTo(w * 0.89f, h * 0.78f + offset, w * 0.94f, -h * 0.4f + offset)
-                        else -> cubicTo(w * 0.65f, h * (0.85f - bill.design * 0.1f) + offset,
-                            w * 0.74f, h * 0.18f + offset, w * 1.08f, -h * 0.24f + offset)
-                    }
-                }
-                drawPath(curve, Color.White.copy(alpha = if (line % 6 == 0) 0.16f else 0.065f),
-                    style = Stroke(if (line % 6 == 0) 1.5.dp.toPx() else 0.65.dp.toPx()))
-            }
-            drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.11f), Color.Transparent),
-                center = Offset(w * 0.79f, h * 0.02f), radius = w * 0.45f),
-                radius = w * 0.45f, center = Offset(w * 0.79f, h * 0.02f))
-        }
+    val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
+    val ink = if (art.light) Color(0xff15171c) else Color.White
+    Box(modifier.clip(BillPanelShape).border(1.dp, ink.copy(alpha = 0.18f), BillPanelShape)) {
+        Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
         Column(Modifier.fillMaxSize().padding(if (compact) 13.dp else 20.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
-                if (!compact && bill.bank.isNotBlank()) Text(bill.bank, color = Color.White.copy(alpha = 0.8f),
+                if (!compact && bill.bank.isNotBlank()) Text(bill.bank, color = ink.copy(alpha = 0.82f),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(bill.title.ifBlank { "Card preview" }, color = Color.White,
+                Text(bill.title.ifBlank { "Card preview" }, color = ink,
                     style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 if (bill.lastFour.isNotBlank()) {
-                    Text("•• ${bill.lastFour}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Text("•• ${bill.lastFour}", color = ink, style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.width(12.dp))
                 }
-                if (detail != null) Text(detail, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                if (detail != null) Text(detail, color = ink, style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f))
             }
         }

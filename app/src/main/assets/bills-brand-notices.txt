@@ -40,3 +40,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Card artwork
+Ayva adapted the logo-free programmatic artwork catalog and motif renderer from
+CardKeep contributors under GPL-3.0 on 2026-12-05.
+Source: https://github.com/santdas36/CardKeep/blob/9f511192b83222e2863db26ff923987e4cf23379/app/src/main/java/app/cardkeep/ui/CardArt.kt
+License: licenses/CardKeep-GPL-3.0.txt

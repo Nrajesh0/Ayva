@@ -47,6 +47,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
     val scope = rememberCoroutineScope()
     val today = todayForBills()
     val snackbars = remember { SnackbarHostState() }
+    var payment by remember(bill.id) { mutableStateOf<BillPaymentReceipt?>(null) }
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
@@ -69,16 +70,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
 
     fun record(item: BillOccurrence) {
         scope.launch(Dispatchers.Main.immediate) {
-            var receipt: BillCompletion? = null
-            if (!billWrite(context) { receipt = BillsStore.complete(context, bill.id, item.number, item.due, today) }) return@launch
-            val saved = receipt ?: return@launch
-            val upcoming = bill.copy(completions = bill.completions + saved).next(today)
-            val verb = if (bill.kind == BillKind.SUBSCRIPTION) "Renewal confirmed" else "Payment recorded"
-            val message = if (upcoming == null) verb else "$verb · next ${shortBillDate(upcoming.due)}"
-            if (snackbars.showSnackbar(message,
-                    "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
-                billWrite(context) { BillsStore.undo(context, bill.id, saved) }
-            }
+            recordBillPayment(context, item, today)?.let { payment = it }
         }
     }
 
@@ -172,7 +164,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                 }
                 val linked = records.firstOrNull { it.id == bill.linkedCard && it.kind == BillKind.CARD }
                 if (linked != null) item("billing-card") {
-                    BillRow(linked.title, "Billing card", BillKind.CARD, { open(linked.id) })
+                    BillRow(linked.title, "Billing card", BillKind.CARD, { open(linked.id) }, card = linked)
                 }
                 val linkedSubscriptions = records.filter { it.linkedCard == bill.id && !it.archived }
                 if (linkedSubscriptions.isNotEmpty()) item("linked-title") { BillSection("Subscriptions") }
@@ -182,12 +174,22 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                         value = (subscription.next(today)?.amount ?: subscription.amount)?.let { billMoney(it, subscription.currency) + billPeriod(subscription.repeat) })
                 }
                 if (bill.kind == BillKind.EMI) item("progress") { InstallmentProgress(bill) }
+                payment?.let { confirmed ->
+                    item("confirmed-payment") {
+                        BillPaymentConfirmation(confirmed, confirmed.nextDue(today), showBillName = false, onUndo = {
+                            scope.launch {
+                                if (billWrite(context) { BillsStore.undo(context, bill.id, confirmed.completion) } &&
+                                    payment == confirmed) payment = null
+                            }
+                        }, onDismiss = { payment = null })
+                    }
+                }
                 if (first != null && bill.kind != BillKind.BILL) item("next-payment") {
                     NextPayment(bill, first, today, active, onRecord = {
                         if (bill.kind == BillKind.SUBSCRIPTION) confirmRenewal = true else record(first)
                     }, onChange = { changeCycle(first) })
                 }
-                if (first == null && bill.kind == BillKind.CARD && bill.start != null && bill.completions.isNotEmpty()) {
+                if (payment == null && first == null && bill.kind == BillKind.CARD && bill.start != null && bill.completions.isNotEmpty()) {
                     item("settled") { BillRow("Last payment recorded", shortBillDate(bill.completions.maxOf { it.recorded }), bill.kind, {}) }
                 }
                 if (events.isEmpty() && bill.start == null && bill.cardType == SavedCardType.CREDIT) item("date") {
@@ -253,7 +255,8 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                             else -> "Payment recorded"
                         },
                         "Recorded ${shortBillDate(receipt.recorded)}", bill.kind, {}, Modifier.animateItem(),
-                        value = receipt.amount?.let { billMoney(it, bill.currency) }) {
+                        value = receipt.amount?.let { billMoney(it, bill.currency) },
+                        card = bill.takeIf { it.kind == BillKind.CARD }) {
                         if (!bill.ended && !bill.archived && bill.occurrence(receipt.number)?.due == receipt.due) {
                             TextButton(onClick = { scope.launch(Dispatchers.Main.immediate) { billWrite(context) { BillsStore.undo(context, bill.id, receipt) } } }) {
                                 Text("Undo")

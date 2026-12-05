@@ -46,7 +46,8 @@ import kotlinx.coroutines.withContext
 
 private val banks = listOf("HDFC Bank", "SBI Card", "Axis Bank", "ICICI Bank", "Kotak Mahindra Bank",
     "IDFC FIRST Bank", "AU Small Finance Bank", "American Express", "Federal Bank", "HSBC",
-    "IndusInd Bank", "Bank of Baroda", "Punjab National Bank", "YES Bank", "RBL Bank", "Standard Chartered")
+    "IndusInd Bank", "Bank of Baroda", "Punjab National Bank", "YES Bank", "RBL Bank", "Standard Chartered",
+    "OneCard", "Slice", "Unity Bank (Roar)")
 
 @Composable
 internal fun ExistingBillEditor(id: String, close: () -> Unit) {
@@ -80,7 +81,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
     var bank by rememberSaveable { mutableStateOf(original?.bank.orEmpty()) }
     var cardType by rememberSaveable { mutableStateOf((original?.cardType ?: SavedCardType.CREDIT).name) }
     var lastFour by rememberSaveable { mutableStateOf(original?.lastFour.orEmpty()) }
-    var product by rememberSaveable { mutableStateOf(original?.cardProduct.orEmpty()) }
+    var product by rememberSaveable { mutableStateOf(CardArts.canonicalId(original?.cardProduct.orEmpty())) }
     var trial by rememberSaveable { mutableStateOf(next?.isTrial == true) }
     var autoPay by rememberSaveable { mutableStateOf(original?.autoPay == true) }
     var showProducts by rememberSaveable { mutableStateOf(false) }
@@ -223,9 +224,11 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
         ) {
             if (kind == BillKind.CARD) {
                 EditorOption("Bank", bank.ifBlank { "Choose a bank" }, onClick = { showBank = true })
-                val presets = cardProductsFor(bank)
-                if (presets.isNotEmpty()) EditorOption("Card product", presets.firstOrNull { it.id == product }?.name
-                    ?: "Optional", onClick = { showProducts = true })
+                val presets = CardArts.forBank(bank)
+                if (presets.isNotEmpty()) EditorOption("Card product", when (product) {
+                    BANK_COLOURS -> "Bank design"
+                    else -> presets.firstOrNull { it.id == product }?.name ?: "Auto match"
+                }, onClick = { showProducts = true })
                 BillCardFace(Bill(id, kind, title, bank = bank, lastFour = lastFour, design = design, cardProduct = product),
                     Modifier.fillMaxWidth().height(154.dp))
             } else if (kind == BillKind.SUBSCRIPTION) {
@@ -305,7 +308,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                         if (kind == BillKind.CARD && creditOrBill || kind == BillKind.BILL) {
                             RepeatOptions(listOf(BillRepeat.ONCE, BillRepeat.MONTHLY, BillRepeat.YEARLY), chosenRepeat) { repeat = it.name }
                         }
-                        if (kind == BillKind.CARD) EditorOption("Card design", listOf("Bank colors", "Deep tones", "Soft contrast")[design],
+                        if (kind == BillKind.CARD) EditorOption("Card design", listOf("Product or bank art", "Deep tones", "Soft contrast")[design],
                             { showDesign = true })
                         if (kind == BillKind.EMI) {
                             OutlinedTextField(alreadyPaid, { alreadyPaid = it.filter(Char::isDigit).take(3) },
@@ -334,16 +337,31 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
         showBank = false
     }
     if (showProducts) ModalBottomSheet(onDismissRequest = { showProducts = false }) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var query by rememberSaveable { mutableStateOf("") }
+        Column(Modifier.fillMaxHeight(0.72f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BillSection("Card product")
-            cardProductsFor(bank).forEach { preset ->
-                BillRow(preset.name, null, BillKind.CARD, onClick = {
-                    product = preset.id
-                    if (title.isBlank() || cardProductsFor(bank).any { it.name == title }) title = preset.name
-                    showProducts = false
-                })
+            SearchField(query, { query = it }, "Search card designs")
+            val products = CardArts.forBank(bank)
+            val matches = products.filter { it.name.contains(query.trim(), ignoreCase = true) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 18.dp)) {
+                items(matches, key = { it.id }) { preset ->
+                    val sample = Bill(id, kind, preset.name, bank = bank, cardProduct = preset.id)
+                    BillRow(preset.name, null, BillKind.CARD, onClick = {
+                        product = preset.id
+                        design = 0
+                        if (title.isBlank() || products.any { it.name == title }) title = preset.name
+                        showProducts = false
+                    }, card = sample) {
+                        if (product == preset.id) Text("Selected", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (matches.isEmpty()) item { Text("No matching designs", Modifier.padding(10.dp)) }
+                if (query.isBlank()) item {
+                    TextButton(onClick = { product = ""; design = 0; showProducts = false }) { Text("Auto match") }
+                    TextButton(onClick = { product = BANK_COLOURS; design = 0; showProducts = false }) { Text("Use bank design") }
+                }
             }
-            TextButton(onClick = { product = "bank"; showProducts = false }) { Text("Use bank design") }
         }
     }
     if (showDate) BillDateDialog(date, kind == BillKind.CARD, { showDate = false }) {
@@ -384,6 +402,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
         val draft = runCatching(::currentDraft).getOrElse {
             val firstNumber = if (kind == BillKind.EMI) alreadyPaid.toIntOrNull() ?: 0 else 0
             Bill(id = id, kind = kind, title = title, start = date, repeat = chosenRepeat,
+                bank = bank, cardProduct = product, design = design,
                 startNumber = firstNumber, installments = installments.toIntOrNull(), autoPay = autoPay,
                 trialNumber = if (trial) firstNumber else null)
         }
@@ -401,7 +420,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
     if (showDesign) ModalBottomSheet(onDismissRequest = { showDesign = false }) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BillSection("Card design")
-            listOf("Bank colors", "Deep tones", "Soft contrast").forEachIndexed { index, style ->
+            listOf("Product or bank art", "Deep tones", "Soft contrast").forEachIndexed { index, style ->
                 BillCardFace(Bill(id, kind, style, bank = bank, design = index), Modifier.fillMaxWidth().height(84.dp)
                     .clip(BillPanelShape).clickable { design = index; showDesign = false }, compact = true)
             }
@@ -473,6 +492,17 @@ private fun BillReminderSheet(
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BillSection("Remind me")
+            if (kind == BillKind.CARD) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BillCardThumb(schedule)
+                    Column {
+                        Text(schedule.title.ifBlank { "Card reminder" }, style = MaterialTheme.typography.titleMedium)
+                        val bank = schedule.bank
+                        if (bank.isNotBlank()) Text(bank, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             if (blocked) BillRow("Notifications are off", "Tap to open Android settings", kind, onClick = {
                 BillReminders.initializeChannels(context)
                 val manager = context.getSystemService(android.app.NotificationManager::class.java)

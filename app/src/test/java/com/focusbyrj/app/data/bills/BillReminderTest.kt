@@ -16,14 +16,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BillReminderTest {
     @Test fun dueItemsHaveSeparateChannelsPrivateNotificationsAndDoNotRepostAfterDismissal() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val card = Bill(kind = BillKind.CARD, title = "Travel card", lastFour = "0123",
+        val card = Bill(kind = BillKind.CARD, title = "Travel card", lastFour = "0123", bank = "HDFC Bank", cardProduct = "millennia",
             start = LocalDate.parse("2026-12-06"), leads = setOf(2))
         val renewal = Bill(kind = BillKind.SUBSCRIPTION, title = "Spotify", amount = 11_900,
             repeat = BillRepeat.MONTHLY, start = LocalDate.parse("2026-12-07"), leads = setOf(3), service = "spotify")
@@ -39,6 +41,12 @@ class BillReminderTest {
             assertNotNull(it.notification.publicVersion)
             assertFalse(it.notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Spotify"))
         }
+        val cardNotice = notices.single { it.notification.channelId == BillKind.CARD.channel }.notification
+        assertNotNull(cardNotice.getLargeIcon())
+        assertNotNull(cardNotice.extras.getParcelable(Notification.EXTRA_PICTURE, android.graphics.Bitmap::class.java))
+        assertNull(cardNotice.publicVersion.getLargeIcon())
+        assertFalse(cardNotice.publicVersion.extras.containsKey(Notification.EXTRA_PICTURE))
+        assertFalse(cardNotice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains(card.lastFour))
         manager.cancelAll()
         BillReminders.reconcile(app, now.plusSeconds(45), ZoneOffset.UTC)
         assertTrue(manager.activeNotifications.isEmpty())
