@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -31,37 +33,41 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BillDetail(id: String, back: () -> Unit, edit: () -> Unit, open: (String) -> Unit,
     cardTransition: (@Composable (String) -> Modifier)? = null,
+    reminderCycle: BillCycle? = null,
 ) {
     BillItems { items ->
         val bill = items.firstOrNull { it.id == id }
         if (bill == null) BillPage("Bills", back) { Text("This item is unavailable.", Modifier.padding(20.dp)) }
-        else BillDetailContent(bill, items, back, edit, open, cardTransition)
+        else BillDetailContent(bill, items, back, edit, open, cardTransition, reminderCycle)
     }
 }
 
 @Composable
 private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit, edit: () -> Unit, open: (String) -> Unit,
     cardTransition: (@Composable (String) -> Modifier)?,
+    reminderCycle: BillCycle?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = todayForBills()
-    val snackbars = remember { SnackbarHostState() }
+    var alertRefresh by remember { mutableIntStateOf(0) }
+    var showReminderSettings by rememberSaveable(bill.id) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { alertRefresh++ }
     var payment by remember(bill.id) { mutableStateOf<BillPaymentReceipt?>(null) }
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     var operation by rememberSaveable(bill.id) { mutableStateOf<BillChange?>(null) }
     var adjustmentNumber by rememberSaveable(bill.id) { mutableIntStateOf(-1) }
-    var confirmRenewal by rememberSaveable(bill.id) { mutableStateOf(false) }
+    var renewalToken by rememberSaveable(bill.id) { mutableStateOf<String?>(null) }
     var updating by remember { mutableStateOf(false) }
 
-    fun modify(updated: Bill) {
+    fun modify(updated: Bill, reviewed: Bill = bill, onSaved: () -> Unit = { operation = null }) {
         if (updating) return
         updating = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
-                if (billWrite(context) { BillsStore.save(context, updated, bill) }) operation = null
+                if (billWrite(context) { BillsStore.save(context, updated, reviewed) }) onSaved()
             } finally {
                 updating = false
             }
@@ -74,14 +80,19 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
         }
     }
 
-    val first = bill.next(if (bill.kind == BillKind.SUBSCRIPTION) bill.subscriptionWindow(today) else null)
+    val reminder = reminderCycle?.let(bill::openOccurrence)
+    val recent = bill.recentRenewal(today)
+    val first = reminder ?: recent?.takeIf { bill.autoPay }
+        ?: bill.next(today.takeIf { bill.kind == BillKind.SUBSCRIPTION })
     val active = !bill.ended && !bill.archived && !bill.paused
+    val confirmed = payment?.takeIf { it.completion in bill.completions && !bill.archived && !bill.ended }
     var showSchedule by rememberSaveable(bill.id) { mutableStateOf(false) }
-    val events = remember(bill, today, showSchedule) {
+    val events = remember(bill, today, showSchedule, reminderCycle) {
         when (bill.kind) {
-            BillKind.EMI -> if (showSchedule) bill.openThrough(LocalDate.MAX).drop(1).toList() else emptyList()
+            BillKind.EMI -> if (showSchedule) bill.openThrough(LocalDate.MAX).filter { it.number != first?.number }.toList() else emptyList()
             BillKind.SUBSCRIPTION, BillKind.CARD -> emptyList()
-            BillKind.BILL -> (bill.openThrough(today.minusDays(1)).toList() + listOfNotNull(bill.next(today))).distinctBy { it.number }
+            BillKind.BILL -> (bill.openThrough(today.minusDays(1)).toList() + listOfNotNull(bill.next(today)))
+                .filter { it.number != first?.number }.distinctBy { it.number }
         }
     }
     fun changeCycle(item: BillOccurrence) {
@@ -154,13 +165,75 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                 }
                 if (bill.ended) item("ended") {
                     val status = if (bill.kind == BillKind.EMI) "Loan closed" else "Subscription ended"
-                    BillRow(status, bill.endedOn?.let(::shortBillDate), bill.kind, {},
+                    BillRow(status, bill.endedOn?.let(::shortBillDate), bill.kind, null,
                         value = bill.closingAmount?.let { billMoney(it, bill.currency) })
                 }
                 if (bill.archived || bill.paused) item("state") {
                     BillRow(if (bill.archived) "Archived" else "Reminders paused", null, bill.kind, {
                         modify(bill.copy(archived = false, paused = if (bill.archived) bill.paused else false))
                     }) { Text(if (bill.archived) "Restore" else "Resume", color = MaterialTheme.colorScheme.primary) }
+                }
+                if (bill.kind == BillKind.EMI) item("progress") { InstallmentProgress(bill) }
+                confirmed?.let {
+                    item("confirmed-payment") {
+                        BillPaymentConfirmation(confirmed, confirmed.nextDue(today), showBillName = false, onUndo = {
+                            scope.launch {
+                                if (billWrite(context) { BillsStore.undo(context, bill.id, confirmed.completion) } &&
+                                    payment == confirmed) payment = null
+                            }
+                        }, onDismiss = { payment = null })
+                    }
+                }
+                if (reminderCycle != null && reminder == null && confirmed == null) item("inactive-reminder") {
+                    Text("This reminder is no longer active", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (first != null) item("next-payment") {
+                    NextPayment(bill, first, today, active, onRecord = {
+                        if (bill.kind == BillKind.SUBSCRIPTION) renewalToken = first.cycle.token else record(first)
+                    }, onChange = { changeCycle(first) })
+                }
+                if (active && recent != null && recent.number != first?.number) item("recent-renewal") {
+                    BillRow("Recent renewal", shortBillDate(recent.due), bill.kind, { renewalToken = recent.cycle.token },
+                        service = bill.service, value = recent.amount?.let { billMoney(it, bill.currency) }) {
+                        TextButton(onClick = { renewalToken = recent.cycle.token }) { Text("Review") }
+                    }
+                }
+                if (confirmed == null && first == null && bill.kind == BillKind.CARD && bill.start != null && bill.completions.isNotEmpty()) {
+                    item("settled") { BillRow("Last payment recorded", shortBillDate(bill.completions.maxOf { it.recorded }), bill.kind, null) }
+                }
+                if (events.isEmpty() && bill.start == null && bill.cardType == SavedCardType.CREDIT) item("date") {
+                    EditorOption("Next due date", "Add a date", edit)
+                }
+                if (bill.start != null && !bill.ended && !bill.archived) item("reminders") {
+                    val now = ZonedDateTime.now()
+                    val (alert, blocked) = remember(bill, now.toLocalDate(), now.hour, now.minute, alertRefresh) {
+                        BillReminders.nextAlert(context, bill, now) to BillReminders.notificationsBlocked(context, bill.kind)
+                    }
+                    val label = when {
+                        bill.paused -> "Paused"
+                        bill.leads.isEmpty() -> "Off"
+                        blocked -> "Notifications are off"
+                        alert == null -> "No upcoming alerts"
+                        else -> formatBillAlert(alert)
+                    }
+                    EditorOption("Reminders", label, onClick = { showReminderSettings = true })
+                }
+                val snoozeItem = first?.takeIf { BillReminders.canSnooze(it) }
+                if (snoozeItem != null && active) item("snooze") {
+                    var snoozeMessage by remember(snoozeItem.key) { mutableStateOf<String?>(null) }
+                    EditorOption("Snooze", snoozeMessage ?: formatBillAlert(BillReminders.snoozeUntil()), onClick = {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            try {
+                                val until = BillReminders.snooze(context, snoozeItem)
+                                alertRefresh++
+                                snoozeMessage = if (until != null) "Snoozed · ${formatBillAlert(until)}" else "Reminder unavailable"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                snoozeMessage = "Couldn’t snooze. Try again."
+                            }
+                        }
+                    })
                 }
                 val linked = records.firstOrNull { it.id == bill.linkedCard && it.kind == BillKind.CARD }
                 if (linked != null) item("billing-card") {
@@ -172,28 +245,6 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                     BillRow(subscription.title, subscription.next(today)?.dateLabel(today),
                         BillKind.SUBSCRIPTION, { open(subscription.id) }, service = subscription.service,
                         value = (subscription.next(today)?.amount ?: subscription.amount)?.let { billMoney(it, subscription.currency) + billPeriod(subscription.repeat) })
-                }
-                if (bill.kind == BillKind.EMI) item("progress") { InstallmentProgress(bill) }
-                payment?.let { confirmed ->
-                    item("confirmed-payment") {
-                        BillPaymentConfirmation(confirmed, confirmed.nextDue(today), showBillName = false, onUndo = {
-                            scope.launch {
-                                if (billWrite(context) { BillsStore.undo(context, bill.id, confirmed.completion) } &&
-                                    payment == confirmed) payment = null
-                            }
-                        }, onDismiss = { payment = null })
-                    }
-                }
-                if (first != null && bill.kind != BillKind.BILL) item("next-payment") {
-                    NextPayment(bill, first, today, active, onRecord = {
-                        if (bill.kind == BillKind.SUBSCRIPTION) confirmRenewal = true else record(first)
-                    }, onChange = { changeCycle(first) })
-                }
-                if (payment == null && first == null && bill.kind == BillKind.CARD && bill.start != null && bill.completions.isNotEmpty()) {
-                    item("settled") { BillRow("Last payment recorded", shortBillDate(bill.completions.maxOf { it.recorded }), bill.kind, {}) }
-                }
-                if (events.isEmpty() && bill.start == null && bill.cardType == SavedCardType.CREDIT) item("date") {
-                    EditorOption("Next due date", "Add a date", edit)
                 }
                 if (bill.kind == BillKind.EMI && first != null) item("schedule-toggle") {
                     TextButton(onClick = { showSchedule = !showSchedule }) {
@@ -220,33 +271,6 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                         }
                     }
                 }
-                if (bill.start != null && !bill.ended) item("reminders") {
-                    val now = ZonedDateTime.now()
-                    val alert = remember(bill, now.toLocalDate(), now.hour, now.minute) { BillReminders.nextAlert(context, bill, now) }
-                    val label = when {
-                        !active || bill.leads.isEmpty() -> "Off"
-                        BillReminders.notificationsBlocked(context, bill.kind) -> "Notifications are off"
-                        alert == null -> "No upcoming alerts"
-                        else -> "${shortBillDate(alert.toLocalDate())} · ${alert.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}"
-                    }
-                    EditorOption("Next alert", label, edit)
-                }
-                if (first != null && !bill.paused && !bill.archived && bill.leads.isNotEmpty() &&
-                    !first.due.isAfter(today)) item("snooze") {
-                    val until = BillReminders.snoozeUntil()
-                    val clock = until.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-                    EditorOption("Snooze", "${shortBillDate(until.toLocalDate())} · $clock", onClick = {
-                        scope.launch(Dispatchers.Main.immediate) {
-                            try {
-                                if (BillReminders.snooze(context, first)) snackbars.showSnackbar("Reminder snoozed")
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                snackbars.showSnackbar("Couldn’t snooze. Try again.")
-                            }
-                        }
-                    })
-                }
                 if (bill.completions.isNotEmpty()) item("history-title") { BillSection("History") }
                 items(bill.completions.sortedByDescending { it.recorded }, key = { "history-${it.number}" }) { receipt ->
                     BillRow(when (bill.kind) {
@@ -254,7 +278,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                             BillKind.SUBSCRIPTION -> "Renewal confirmed"
                             else -> "Payment recorded"
                         },
-                        "Recorded ${shortBillDate(receipt.recorded)}", bill.kind, {}, Modifier.animateItem(),
+                        "Due ${shortBillDate(receipt.due)} · recorded ${shortBillDate(receipt.recorded)}", bill.kind, null, Modifier.animateItem(),
                         value = receipt.amount?.let { billMoney(it, bill.currency) },
                         card = bill.takeIf { it.kind == BillKind.CARD }) {
                         if (!bill.ended && !bill.archived && bill.occurrence(receipt.number)?.due == receipt.due) {
@@ -265,26 +289,42 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                     }
                 }
             }
-            SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
         }
     }
 
-    if (confirmRenewal && active && first != null) AlertDialog(
-        onDismissRequest = { confirmRenewal = false },
+    if (showReminderSettings) {
+        val reviewed = remember(bill.id) { bill }
+        BillReminderSheet(reviewed, close = { showReminderSettings = false }, saving = updating) { leads, time ->
+            modify(reviewed.copy(leads = leads, remindAt = time), reviewed) {
+                showReminderSettings = false
+                alertRefresh++
+            }
+        }
+    }
+
+    val renewal = renewalToken?.let(BillCycle::parse)?.let(bill::openOccurrence)
+    if (active && renewal != null) AlertDialog(
+        onDismissRequest = { renewalToken = null },
         title = { Text("Confirm renewal?") },
-        text = { Text("${bill.title} · ${shortBillDate(first.due)}") },
-        dismissButton = { TextButton(onClick = { confirmRenewal = false }) { Text("Cancel") } },
-        confirmButton = { TextButton(onClick = { confirmRenewal = false; record(first) }) { Text("Confirm") } },
+        text = {
+            val price = renewal.amount?.let { " · ${billMoney(it, bill.currency)}" }.orEmpty()
+            Text("${bill.title} · ${shortBillDate(renewal.due)}$price")
+        },
+        dismissButton = { TextButton(onClick = { renewalToken = null }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { renewalToken = null; record(renewal) }) { Text("Confirm") } },
     )
     operation?.let { action ->
+        val reviewed = remember(action, adjustmentNumber) { bill }
         val cycle = when (action) {
-            BillChange.CYCLE -> bill.occurrence(adjustmentNumber)
-                ?.takeUnless { candidate -> bill.completions.any { it.number == candidate.number } }
-            BillChange.PRICE -> bill.next(today)
-            else -> first
+            BillChange.CYCLE -> reviewed.occurrence(adjustmentNumber)
+                ?.takeUnless { candidate -> reviewed.completions.any { it.number == candidate.number } }
+            BillChange.PRICE -> reviewed.next(today)
+            BillChange.REVISE, BillChange.END -> reviewed.next()
         }
         if (cycle != null || action == BillChange.END) key(action, cycle?.number) {
-            BillChangeDialog(bill, action, cycle, today, updating, { operation = null }, ::modify)
+            BillChangeDialog(reviewed, action, cycle, today, updating, { operation = null }) {
+                modify(it, reviewed)
+            }
         }
     }
 
@@ -299,6 +339,9 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
     )
 }
 
+private fun formatBillAlert(alert: ZonedDateTime): String =
+    "${shortBillDate(alert.toLocalDate())} · ${alert.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}"
+
 @Composable
 private fun NextPayment(bill: Bill, event: BillOccurrence, today: LocalDate, active: Boolean,
     onRecord: () -> Unit, onChange: () -> Unit,
@@ -309,7 +352,7 @@ private fun NextPayment(bill: Bill, event: BillOccurrence, today: LocalDate, act
                 Text(when {
                     event.isTrial -> "First charge"
                     bill.kind == BillKind.EMI -> "Installment ${event.number + 1} of ${bill.installments}"
-                    bill.kind == BillKind.SUBSCRIPTION -> "Next renewal"
+                    bill.kind == BillKind.SUBSCRIPTION -> if (event.due < today) "Review renewal" else "Next renewal"
                     else -> "Next due"
                 }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -320,7 +363,7 @@ private fun NextPayment(bill: Bill, event: BillOccurrence, today: LocalDate, act
                     verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = onRecord, enabled = !(event.isTrial && event.due > today) &&
                         !(bill.autoPay && event.due > today)) { Text(bill.kind.recordLabel()) }
-                    if (bill.kind != BillKind.SUBSCRIPTION) {
+                    if (bill.kind == BillKind.CARD || bill.kind == BillKind.EMI) {
                         TextButton(onClick = onChange) { Text(if (bill.kind == BillKind.CARD) "Edit date" else "Adjust") }
                     }
                 }

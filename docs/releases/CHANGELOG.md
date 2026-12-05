@@ -2,7 +2,7 @@
 
 This is a compact implementation history, not a complete release list or a claim
 that every milestone was published. Use [GitHub Releases](https://github.com/Nrajesh0/Ayva/releases)
-for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.58 / 158. A version bump is not evidence of
+for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.59 / 159. A version bump is not evidence of
 publication; use GitHub Releases for the published status.
 
 | Checkpoint | Retained decision/outcome |
@@ -29,6 +29,7 @@ publication; use GitHub Releases for the published status.
 | 2.0.56 | Split CI into parallel validation/release pipelines, eliminate duplicate main-branch workflow runs, and enable parallel CI unit test forks. |
 | 2.0.57 | Redesign the Bills agenda and card wallet. Add one-cycle due date changes, subscription trial and autopay reminders, and EMI schedule revisions and early closure with payment history. |
 | 2.0.58 | Show payment confirmations inline with Undo, keep the monthly agenda scoped to the current month, and bring CardKeep artwork to the wallet and card reminders. |
+| 2.0.59 | Open reminders at the exact payment cycle, improve snooze and payment-history handling, and streamline Bills setup and reminder editing. |
 
 ## Spotlight tour verification
 

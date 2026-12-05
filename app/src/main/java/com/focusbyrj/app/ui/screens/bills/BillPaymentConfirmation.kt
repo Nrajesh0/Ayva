@@ -32,6 +32,7 @@ import com.focusbyrj.app.data.bills.BillCompletion
 import com.focusbyrj.app.data.bills.BillKind
 import com.focusbyrj.app.data.bills.BillOccurrence
 import com.focusbyrj.app.data.bills.BillsStore
+import com.focusbyrj.app.service.BillReminders
 import java.time.LocalDate
 
 internal data class BillPaymentReceipt(val bill: Bill, val completion: BillCompletion) {
@@ -41,9 +42,12 @@ internal data class BillPaymentReceipt(val bill: Bill, val completion: BillCompl
 internal suspend fun recordBillPayment(context: Context, item: BillOccurrence, today: LocalDate): BillPaymentReceipt? {
     var completion: BillCompletion? = null
     if (!billWrite(context) {
-        completion = BillsStore.complete(context, item.bill.id, item.number, item.due, today)
+        completion = BillsStore.complete(context, item, today)
     }) return null
-    return completion?.let { BillPaymentReceipt(item.bill, it) }
+    return completion?.let {
+        runCatching { BillReminders.cancelOccurrence(context, item) }
+        BillPaymentReceipt(item.bill, it)
+    }
 }
 
 @Composable

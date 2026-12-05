@@ -98,5 +98,16 @@ class BillsLogicTest {
         assertTrue(CardArts.forBank("American Express").isNotEmpty())
     }
 
+    @Test fun monthEndAutopayRemainsReviewableUntilTheNextScheduledCycle() {
+        val plan = Bill(kind = BillKind.SUBSCRIPTION, title = "Subscription", start = date("2027-01-31"),
+            repeat = BillRepeat.MONTHLY, amount = 12_900, autoPay = true)
+        val day = date("2027-03-28")
+        assertEquals(date("2027-02-28"), plan.recentRenewal(day)?.due)
+        assertEquals(listOf(date("2027-02-28"), date("2027-03-31")), BillsAgenda.open(listOf(plan), day, true).map { it.due })
+        val finished = BillCompletion(1, date("2027-02-28"), day, 12_900)
+        assertNull(plan.copy(completions = listOf(finished)).recentRenewal(day))
+        assertNull(plan.recentRenewal(date("2027-03-31")))
+    }
+
     private fun date(value: String) = LocalDate.parse(value)
 }

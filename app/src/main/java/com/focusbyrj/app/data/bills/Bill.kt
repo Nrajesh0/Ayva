@@ -86,8 +86,6 @@ internal data class Bill(
     val remaining: Long? get() = if (kind == BillKind.EMI) openThrough(LocalDate.MAX).sumOf { it.amount ?: 0 } else null
     val ended get() = endedOn != null
 
-    fun subscriptionWindow(today: LocalDate): LocalDate =
-        if (autoPay) repeat.date(today, -1).plusDays(1) else today
     private val finalNumber: Int get() = installments?.minus(1) ?: if (repeat == BillRepeat.ONCE) startNumber else MAX_OCCURRENCES - 1
 
     fun validate() {
@@ -118,11 +116,12 @@ internal data class Bill(
                 }
             }
         } else require(installments == null && previouslyPaid == 0 && repaymentTotal == null && finalDue == null)
-        require(startNumber in previouslyPaid..(finalNumber + 1))
+        require(startNumber in previouslyPaid..minOf(finalNumber + 1, MAX_OCCURRENCES))
         require(leads.size <= 10 && leads.all { it in 0..60 })
         require(completions.size <= MAX_OCCURRENCES && completions.map { it.number }.distinct().size == completions.size)
         require(completions.all {
-            it.number in previouslyPaid..finalNumber && it.due.year in 1900..2199 && it.recorded.year in 1900..2199 &&
+            it.number in previouslyPaid until MAX_OCCURRENCES &&
+                (kind != BillKind.EMI || it.number <= finalNumber) && it.due.year in 1900..2199 && it.recorded.year in 1900..2199 &&
                 (it.amount == null || kind.hasPrice && it.amount in 1..MAX_AMOUNT)
         })
         require(!archived || !pinned)
@@ -161,13 +160,33 @@ internal data class Bill(
         else repeat.date(anchor, (number - startNumber).toLong())
 
     fun occurrence(number: Int): BillOccurrence? {
-        if (number !in startNumber..finalNumber) return null
+        if (number !in startNumber..finalNumber || number >= MAX_OCCURRENCES) return null
         val due = cycleDate(number) ?: return null
         if (due.year !in 1900..2199) return null
         val rate = if (kind == BillKind.EMI && number == finalNumber && repaymentTotal != null) {
             repaymentTotal - checkNotNull(amount) * number
         } else if (kind == BillKind.SUBSCRIPTION) renewalPrice(number) else amount
         return BillOccurrence(this, number, due, adjustments[number]?.amount ?: rate)
+    }
+
+    /** The most recent renewal stays reviewable until the next cycle arrives. */
+    fun recentRenewal(today: LocalDate): BillOccurrence? {
+        val anchor = start ?: return null
+        if (ended || kind != BillKind.SUBSCRIPTION || today <= anchor) return null
+        val guess = (startNumber + repeat.index(anchor, today) + 1).coerceAtMost(finalNumber.toLong()).toInt()
+        return (guess downTo startNumber).asSequence().mapNotNull(::occurrence)
+            .firstOrNull { it.due <= today }
+            ?.takeUnless { it.due == today || completions.any { receipt -> receipt.number == it.number } }
+    }
+
+    fun openOccurrence(cycle: BillCycle): BillOccurrence? {
+        if (ended || paused || archived || completions.any { it.number == cycle.number }) return null
+        return occurrence(cycle.number)?.takeIf { it.due == cycle.due }
+    }
+
+    fun nextScheduleNumber(nextNumber: Int?, paid: Int): Int {
+        val next = nextNumber ?: (completions.maxOfOrNull { it.number + 1 } ?: startNumber)
+        return maxOf(paid, next)
     }
 
     private fun renewalPrice(number: Int): Long? =
@@ -186,8 +205,10 @@ internal data class Bill(
         require(rate in 1..MAX_AMOUNT && finalAmount in 1..MAX_AMOUNT)
         require(completions.maxOfOrNull { it.due }?.let { due > it } != false) { "Choose a date after the last recorded installment." }
         val totalCount = first.number + count
+        val finalMonth = YearMonth.from(due).plusMonths((count - 1).toLong())
+        val finalDate = finalDue?.takeIf { it >= due && YearMonth.from(it) == finalMonth }
         val revised = copy(start = due, startNumber = first.number, installments = totalCount,
-            amount = rate, repaymentTotal = rate * (totalCount - 1) + finalAmount, finalDue = null,
+            amount = rate, repaymentTotal = rate * (totalCount - 1) + finalAmount, finalDue = finalDate,
             adjustments = emptyMap())
         check(revised.occurrence(totalCount - 1) != null) { "The final date is too far in the future." }
         return revised.also(Bill::validate)
@@ -224,8 +245,24 @@ internal data class Bill(
 private fun <T : Any> Sequence<Int>.mapNotNullUntilMissing(block: (Int) -> T?): Sequence<T> =
     map(block).takeWhile { it != null }.filterNotNull()
 
+internal data class BillCycle(val number: Int, val due: LocalDate) {
+    val token get() = "${number}_$due"
+
+    companion object {
+        private val tokenPattern = Regex("([0-9]{1,5})_([0-9]{4}-[0-9]{2}-[0-9]{2})")
+
+        fun parse(token: String): BillCycle? {
+            val match = tokenPattern.matchEntire(token) ?: return null
+            val number = match.groupValues[1].toInt().takeIf { it < Bill.MAX_OCCURRENCES } ?: return null
+            val due = runCatching { LocalDate.parse(match.groupValues[2]) }.getOrNull() ?: return null
+            return if (due.year in 1900..2199) BillCycle(number, due) else null
+        }
+    }
+}
+
 internal data class BillOccurrence(val bill: Bill, val number: Int, val due: LocalDate, val amount: Long?) {
     val key get() = "${bill.id}/$number/$due"
+    val cycle get() = BillCycle(number, due)
     val isTrial get() = number == bill.trialNumber
 
     fun alerts(): List<Pair<Int, LocalDateTime>> =
@@ -238,7 +275,11 @@ internal object BillsAgenda {
         val end = if (thisMonth) YearMonth.from(today).atEndOfMonth() else today.minusDays(1)
         return items.asSequence().filter { !it.paused && !it.archived }.flatMap { bill ->
             val nearest = if (thisMonth) null else bill.next(today)
-            bill.openThrough(end, if (bill.kind == BillKind.SUBSCRIPTION) bill.subscriptionWindow(today) else null) + listOfNotNull(nearest).asSequence()
+            val due = if (bill.kind == BillKind.SUBSCRIPTION) {
+                val recent = bill.recentRenewal(today).takeIf { bill.autoPay }
+                sequenceOf(recent).filterNotNull() + bill.openThrough(end, today)
+            } else bill.openThrough(end)
+            due + listOfNotNull(nearest).asSequence()
         }.sortedWith(compareBy<BillOccurrence> { it.due }.thenBy { it.bill.title }.thenBy { it.key }).toList()
     }
 }

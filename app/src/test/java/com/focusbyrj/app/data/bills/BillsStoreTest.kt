@@ -85,4 +85,28 @@ class BillsStoreTest {
         }
         assertTrue(BillsStore.decode(old).first().adjustments.isEmpty())
     }
+
+    @Test fun newDateAfterOneTimePaymentPreservesReceiptAndStartsANewCycle() {
+        val paid = BillCompletion(0, due, due, null)
+        val original = Bill(kind = BillKind.BILL, title = "Utilities", start = due, completions = listOf(paid))
+        BillsStore.save(context, original, null)
+        val newDate = due.plusMonths(1)
+        val updated = original.copy(start = newDate, startNumber = original.nextScheduleNumber(null, 0))
+        BillsStore.save(context, updated, original)
+        assertEquals(listOf(paid), BillsStore.snapshot(context).single().completions)
+        assertNull(BillsStore.findOpen(context, updated.id, 0, due))
+        assertEquals(BillCycle(1, newDate), BillsStore.findOpen(context, updated.id, 1, newDate)?.cycle)
+    }
+
+    @Test fun stalePricesAndEarlyAutopayConfirmationsDoNotChangeHistory() {
+        val original = Bill(kind = BillKind.SUBSCRIPTION, title = "Plan", start = due,
+            repeat = BillRepeat.MONTHLY, amount = 11_900, autoPay = true)
+        BillsStore.save(context, original, null)
+        assertNull(BillsStore.complete(context, original.next()!!, due.minusDays(1)))
+        val updated = original.changeRenewalPrice(0, 20_000)
+        BillsStore.save(context, updated, original)
+        assertNull(BillsStore.complete(context, original.next()!!, due))
+        assertTrue(BillsStore.snapshot(context).single().completions.isEmpty())
+        assertEquals(20_000L, BillsStore.complete(context, updated.next()!!, due)?.amount)
+    }
 }

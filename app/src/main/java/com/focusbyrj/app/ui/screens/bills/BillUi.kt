@@ -160,7 +160,7 @@ internal fun BillRow(
     title: String,
     supporting: String?,
     kind: BillKind,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     service: String = "",
     value: String? = null,
@@ -169,7 +169,7 @@ internal fun BillRow(
     trailing: @Composable () -> Unit = {},
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth().clip(BillPanelShape).clickable(onClick = onClick),
+        modifier = modifier.fillMaxWidth().clip(BillPanelShape).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = BillPanelShape,
         color = MaterialTheme.colorScheme.surface,
     ) {
@@ -211,6 +211,7 @@ internal fun BillPage(title: String, back: () -> Unit, actions: @Composable RowS
 internal fun BillOccurrence.dateLabel(today: LocalDate): String = when {
     isTrial -> "Trial ends · ${shortBillDate(due)}"
     bill.autoPay && due < today -> "Check autopay · ${shortBillDate(due)}"
+    bill.kind == BillKind.SUBSCRIPTION && due < today -> "Renewal to review · ${shortBillDate(due)}"
     else -> dueText(due, today, bill.kind == BillKind.SUBSCRIPTION)
 }
 

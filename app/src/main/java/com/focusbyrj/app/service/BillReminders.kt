@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -20,6 +21,7 @@ import androidx.work.WorkerParameters
 import com.focusbyrj.app.MainActivity
 import com.focusbyrj.app.R
 import com.focusbyrj.app.data.bills.Bill
+import com.focusbyrj.app.data.bills.BillCycle
 import com.focusbyrj.app.data.bills.BillKind
 import com.focusbyrj.app.data.bills.BillOccurrence
 import com.focusbyrj.app.data.bills.BillRepeat
@@ -28,12 +30,14 @@ import com.focusbyrj.app.data.bills.CardArts
 import com.focusbyrj.app.data.bills.SubscriptionCatalog
 import com.focusbyrj.app.data.bills.billMoney
 import com.focusbyrj.app.data.bills.cardReminderImage
+import com.focusbyrj.app.ui.navigation.MainNavigation
 import com.focusbyrj.app.util.ReminderPrivacy
 import com.focusbyrj.app.util.backup.MaintenanceGate
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -49,6 +53,9 @@ internal object BillReminders {
     private const val TAG = "bill/"
     private const val NOTIFICATION = 1
     private const val WAKE = "bill_alarm"
+    private const val SNOOZE_PREFIX = "snooze/"
+    private const val SENT_PREFIX = "sent/"
+    private val catchUpMillis = TimeUnit.DAYS.toMillis(1)
     internal const val DONE = "bill_done"
     internal const val SNOOZE = "bill_snooze"
     private val mutex = Mutex()
@@ -103,16 +110,13 @@ internal object BillReminders {
             val manager = context.getSystemService(NotificationManager::class.java)
             val alarm = context.getSystemService(AlarmManager::class.java)
             val today = now.atZone(zone).toLocalDate()
-            val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
             val currentMillis = now.toEpochMilli()
             val state = prefs.all
 
             fun live(key: String): BillOccurrence? {
                 val parts = key.split('/')
                 val bill = byId[parts.getOrNull(0)] ?: return null
-                val index = parts.getOrNull(1)?.toIntOrNull() ?: return null
-                if (bill.completions.any { it.number == index }) return null
-                return bill.occurrence(index)?.takeIf { it.due.toString() == parts.getOrNull(2) }
+                return parseOccurrenceKey(key)?.let(bill::openOccurrence)
             }
 
             manager.activeNotifications.filter { it.notification.channelId in channels && it.tag?.startsWith(TAG) == true }
@@ -120,38 +124,33 @@ internal object BillReminders {
                 .forEach { manager.cancel(it.tag, it.id) }
 
             var next: Long? = null
-            fun consider(trigger: Trigger, ready: MutableList<Trigger>, earliest: Long) {
+            val ready = mutableListOf<Trigger>()
+            fun consider(trigger: Trigger) {
                 when {
                     trigger.at > currentMillis -> next = minOf(next ?: trigger.at, trigger.at)
-                    trigger.at >= earliest && state[trigger.stamp] != trigger.at -> ready += trigger
+                    trigger.at >= currentMillis - catchUpMillis && state[trigger.stamp] != trigger.at -> ready += trigger
                 }
             }
 
-            val ready = mutableListOf<Trigger>()
-            for (bill in active) {
-                val horizon = today.plusDays(61)
-                bill.openThrough(horizon, today.minusDays(if (bill.autoPay) 1 else 0)).forEach { occurrence ->
-                    occurrence.alerts().forEach { (lead, time) ->
-                        val at = time.atZone(zone).toInstant().toEpochMilli()
-                        consider(Trigger(occurrence, at, "sent/${occurrence.key}/$lead"), ready, midnight)
-                    }
-                }
-                // Long intervals can have a first alert beyond the search window.
-                bill.next(horizon.plusDays(1))?.let { occurrence ->
-                    occurrence.alerts().minOfOrNull { (_, time) -> time.atZone(zone).toInstant().toEpochMilli() }
-                        ?.takeIf { it > currentMillis }?.let { next = minOf(next ?: it, it) }
-                }
-            }
             val edits = prefs.edit()
+            val snoozed = mutableSetOf<String>()
             state.forEach { (key, raw) ->
                 val at = raw as? Long ?: return@forEach
                 when {
-                    key.startsWith("snooze/") -> {
-                        val occurrence = live(key.removePrefix("snooze/"))
-                        if (occurrence == null || at < currentMillis - TimeUnit.DAYS.toMillis(1)) edits.remove(key)
-                        else consider(Trigger(occurrence, at, "sent/$key"), ready, currentMillis - TimeUnit.DAYS.toMillis(1))
+                    key.startsWith(SNOOZE_PREFIX) -> {
+                        val occurrence = live(key.removePrefix(SNOOZE_PREFIX))
+                        if (occurrence == null || at < currentMillis - catchUpMillis) edits.remove(key)
+                        else {
+                            snoozed += occurrence.key
+                            consider(Trigger(occurrence, at, "$SENT_PREFIX$key"))
+                        }
                     }
-                    key.startsWith("sent/") && at < currentMillis - TimeUnit.DAYS.toMillis(7) -> edits.remove(key)
+                    key.startsWith(SENT_PREFIX) && at < currentMillis - TimeUnit.DAYS.toMillis(7) -> edits.remove(key)
+                }
+            }
+            for (bill in active) {
+                alertOccurrences(bill, today).filterNot { it.key in snoozed }.forEach { occurrence ->
+                    scheduledAlerts(occurrence, zone).forEach(::consider)
                 }
             }
             initializeChannels(context)
@@ -160,7 +159,12 @@ internal object BillReminders {
                 if (show(context, manager, latest.occurrence, today)) {
                     triggers.forEach { trigger ->
                         edits.putLong(trigger.stamp, trigger.at)
-                        if (trigger.stamp.startsWith("sent/snooze/")) edits.remove(trigger.stamp.removePrefix("sent/"))
+                        if (trigger.stamp.startsWith("$SENT_PREFIX$SNOOZE_PREFIX")) {
+                            edits.remove(trigger.stamp.removePrefix(SENT_PREFIX))
+                            scheduledAlerts(trigger.occurrence, zone).filter { it.at <= currentMillis }.forEach { covered ->
+                                edits.putLong(covered.stamp, covered.at)
+                            }
+                        }
                     }
                 }
             }
@@ -177,25 +181,38 @@ internal object BillReminders {
     }
 
     suspend fun action(context: Context, intent: Intent) = MaintenanceGate.shared {
-        val path = intent.data?.pathSegments.orEmpty()
-        if (path.size != 3) return@shared
-        val number = path[1].toIntOrNull() ?: return@shared
-        val due = runCatching { LocalDate.parse(path[2]) }.getOrNull() ?: return@shared
-        val occurrence = BillsStore.findOpen(context, path[0], number, due) ?: return@shared
-        if (occurrence.bill.leads.isEmpty()) return@shared
-        val zone = ZoneId.systemDefault()
-        val now = Instant.now().atZone(zone)
-        when (intent.action) {
-            DONE -> {
-                if (occurrence.bill.kind == BillKind.SUBSCRIPTION || occurrence.bill.autoPay) return@shared
-                BillsStore.complete(context, path[0], number, due, now.toLocalDate())
+        mutex.withLock {
+            val path = intent.data?.pathSegments.orEmpty()
+            val cycle = parseOccurrenceKey(path.joinToString("/")) ?: return@withLock
+            val occurrence = BillsStore.findOpen(context, path[0], cycle.number, cycle.due) ?: return@withLock
+            if (occurrence.bill.leads.isEmpty()) return@withLock
+            when (intent.action) {
+                DONE -> {
+                    if (occurrence.bill.kind == BillKind.SUBSCRIPTION || occurrence.bill.autoPay) return@withLock
+                    if (BillsStore.complete(context, occurrence, LocalDate.now()) == null) return@withLock
+                }
+                SNOOZE -> {
+                    if (!canSnooze(occurrence)) return@withLock
+                    saveSnooze(context, occurrence)
+                }
+                else -> return@withLock
             }
-            SNOOZE -> saveSnooze(context, occurrence)
-            else -> return@shared
+            cancelOccurrence(context, occurrence)
+            enqueue(context)
         }
-        context.getSystemService(NotificationManager::class.java).cancel(TAG + occurrence.key, NOTIFICATION)
-        enqueue(context)
     }
+
+    private fun parseOccurrenceKey(key: String): BillCycle? {
+        val parts = key.split('/')
+        return if (parts.size == 3) BillCycle.parse("${parts[1]}_${parts[2]}") else null
+    }
+
+    fun cancelOccurrence(context: Context, item: BillOccurrence) {
+        context.getSystemService(NotificationManager::class.java).cancel(TAG + item.key, NOTIFICATION)
+    }
+
+    fun canSnooze(item: BillOccurrence, now: ZonedDateTime = ZonedDateTime.now()): Boolean =
+        item.alerts().any { (_, time) -> time.atZone(now.zone) <= now }
 
     fun snoozeUntil(): java.time.ZonedDateTime {
         val now = java.time.ZonedDateTime.now()
@@ -208,18 +225,22 @@ internal object BillReminders {
         }
     }
 
-    suspend fun snooze(context: Context, item: BillOccurrence): Boolean = MaintenanceGate.shared {
-        val occurrence = BillsStore.findOpen(context, item.bill.id, item.number, item.due) ?: return@shared false
-        if (occurrence.bill.leads.isEmpty()) return@shared false
-        saveSnooze(context, occurrence)
-        context.getSystemService(NotificationManager::class.java).cancel(TAG + occurrence.key, NOTIFICATION)
-        enqueue(context)
-        true
+    suspend fun snooze(context: Context, item: BillOccurrence): ZonedDateTime? = MaintenanceGate.shared {
+        mutex.withLock {
+            val occurrence = BillsStore.findOpen(context, item.bill.id, item.number, item.due) ?: return@withLock null
+            if (!canSnooze(occurrence)) return@withLock null
+            val until = saveSnooze(context, occurrence)
+            cancelOccurrence(context, occurrence)
+            enqueue(context)
+            until
+        }
     }
 
-    private fun saveSnooze(context: Context, item: BillOccurrence) {
+    private fun saveSnooze(context: Context, item: BillOccurrence): ZonedDateTime {
+        val until = snoozeUntil()
         check(context.getSharedPreferences("bills_alarm_state", 0).edit()
-            .putLong("snooze/${item.key}", snoozeUntil().toInstant().toEpochMilli()).commit())
+            .putLong("$SNOOZE_PREFIX${item.key}", until.toInstant().toEpochMilli()).commit())
+        return until
     }
 
     private fun wakeIntent(context: Context, flags: Int): PendingIntent? =
@@ -232,17 +253,42 @@ internal object BillReminders {
             manager.getNotificationChannel(kind.channel)?.importance == NotificationManager.IMPORTANCE_NONE
     }
 
-    fun nextAlert(context: Context, bill: Bill, now: java.time.ZonedDateTime): java.time.ZonedDateTime? {
-        if (bill.paused || bill.archived || bill.ended || bill.leads.isEmpty()) return null
-        val today = now.toLocalDate()
+    fun openNotificationSettings(context: Context, kind: BillKind? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val settings = if (kind != null && manager.areNotificationsEnabled()) {
+            initializeChannels(context)
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel)
+        } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        context.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    }
+
+    private fun alertOccurrences(bill: Bill, today: LocalDate): Sequence<BillOccurrence> {
         val horizon = today.plusDays(61)
-        val prefs = context.getSharedPreferences("bills_alarm_state", Context.MODE_PRIVATE)
-        val events = bill.openThrough(horizon, today.minusDays(1)) + sequenceOf(bill.next(horizon.plusDays(1))).filterNotNull()
-        return events.flatMap { occurrence ->
-            val dates = occurrence.alerts().map { (_, time) -> time.atZone(now.zone) }
-            val snoozed = prefs.getLong("snooze/${occurrence.key}", 0)
-            if (snoozed == 0L) dates else dates + Instant.ofEpochMilli(snoozed).atZone(now.zone)
-        }.filter { it.isAfter(now) }.minOrNull()
+        val earliest = today.minusDays(if (bill.autoPay) 2 else 1)
+        return bill.openThrough(horizon, earliest) + listOfNotNull(bill.next(horizon.plusDays(1)))
+    }
+
+    private fun scheduledAlerts(item: BillOccurrence, zone: ZoneId) = item.alerts().map { (lead, time) ->
+        Trigger(item, time.atZone(zone).toInstant().toEpochMilli(), "$SENT_PREFIX${item.key}/$lead")
+    }
+
+    fun nextAlert(context: Context, bill: Bill, now: ZonedDateTime): ZonedDateTime? {
+        if (bill.paused || bill.archived || bill.ended || bill.leads.isEmpty()) return null
+        val state = context.getSharedPreferences("bills_alarm_state", Context.MODE_PRIVATE).all
+        val today = now.toLocalDate()
+        val currentMillis = now.toInstant().toEpochMilli()
+        val prefix = "$SNOOZE_PREFIX${bill.id}/"
+        val snoozed = state.asSequence().mapNotNull { (key, value) ->
+            val at = value as? Long ?: return@mapNotNull null
+            if (!key.startsWith(prefix) || at < currentMillis - catchUpMillis) return@mapNotNull null
+            val occurrenceKey = key.removePrefix(SNOOZE_PREFIX)
+            val cycle = parseOccurrenceKey(occurrenceKey) ?: return@mapNotNull null
+            bill.openOccurrence(cycle)?.let { occurrenceKey to at }
+        }.toMap()
+        return (alertOccurrences(bill, today).filterNot { it.key in snoozed }
+            .flatMap { scheduledAlerts(it, now.zone).asSequence().map(Trigger::at) } + snoozed.values)
+            .filter { it > currentMillis }
+            .minOrNull()?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
     }
 
     private fun show(context: Context, manager: NotificationManager, item: BillOccurrence, today: LocalDate): Boolean {
@@ -280,8 +326,8 @@ internal object BillReminders {
             if (item.isTrial) " · $price after trial" else " · $price"
         }.orEmpty()
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
-            .setData(Uri.parse("ayva-bills://open/${bill.id}"))
-            .putExtra("navigate_to", "bills/item/${bill.id}")
+            .setData(Uri.parse("ayva-bills://open/${item.key}"))
+            .putExtra("navigate_to", MainNavigation.billItem(bill.id, item.cycle))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun pending(action: String) = PendingIntent.getBroadcast(context, 0,

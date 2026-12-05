@@ -3,8 +3,6 @@ package com.focusbyrj.app.ui.screens.bills
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.content.Intent
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -56,14 +57,18 @@ internal fun ExistingBillEditor(id: String, close: () -> Unit) {
         if (bill == null) BillPage("Edit item", close) { Text("This item is unavailable.", Modifier.padding(20.dp)) }
         else {
             val reviewed = remember(id) { bill }
-            BillEditor(reviewed.kind, reviewed, close)
+            val cardName = items.firstOrNull { it.kind == BillKind.CARD && it.id == reviewed.linkedCard }?.title
+            BillEditor(reviewed.kind, reviewed, linkedCardName = cardName, close = close)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Unit) {
+internal fun BillEditor(
+    kind: BillKind, original: Bill? = null, linkedCardName: String? = null,
+    onAdded: ((String) -> Unit)? = null, close: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = todayForBills()
@@ -88,6 +93,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
     var design by rememberSaveable { mutableIntStateOf(original?.design ?: 0) }
     var service by rememberSaveable { mutableStateOf(original?.service.orEmpty()) }
     var linkedCard by rememberSaveable { mutableStateOf(original?.linkedCard) }
+    var billingCardLabel by rememberSaveable { mutableStateOf(linkedCardName) }
     var due by rememberSaveable { mutableStateOf(initialDate?.toString().orEmpty()) }
     var repeat by rememberSaveable { mutableStateOf(startRepeat.name) }
     var showMore by rememberSaveable { mutableStateOf(false) }
@@ -117,9 +123,14 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
     val snapshot = listOf(title, bank, cardType, lastFour, design, product, trial, autoPay, service, linkedCard, due, repeat, currency, amount, installments, alreadyPaid, endDate,
         total, leads.sorted().joinToString(","), time).joinToString("\u0001")
     val savedInputs = rememberSaveable { snapshot }
+    LaunchedEffect(snapshot) { error = null }
+    fun finish() {
+        if (original == null && onAdded != null) onAdded(id) else close()
+    }
+
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         runCatching { BillReminders.enqueue(context) }
-        close()
+        finish()
     }
 
     fun back() {
@@ -140,8 +151,10 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
         val number = when {
             original == null -> paid
             !changedDate -> original.startNumber
-            initialNumber != null -> maxOf(paid, initialNumber)
-            else -> original.startNumber.coerceAtLeast(paid)
+            else -> original.nextScheduleNumber(initialNumber, paid)
+        }
+        require(!changedDate || date == null || original?.completions?.none { it.number >= number } != false) {
+            "Undo payments after this due date before changing future dates."
         }
         return (original ?: Bill(id = id, kind = kind, title = title)).copy(
             title = title.trim(), bank = bank.trim(), lastFour = lastFour, design = design, service = service,
@@ -178,7 +191,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                 duplicate = try {
                     withContext(Dispatchers.IO) {
                         BillsStore.snapshot(context).firstOrNull {
-                            it.kind == BillKind.CARD && it.bank.equals(final.bank, true) && it.lastFour == final.lastFour
+                            it.kind == BillKind.CARD && CardArts.bankKey(it.bank) == CardArts.bankKey(final.bank) && it.lastFour == final.lastFour
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -203,7 +216,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                 !prefs.getBoolean("asked", false)) {
                 prefs.edit().putBoolean("asked", true).apply()
                 askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else close()
+            } else finish()
         }
     }
 
@@ -249,7 +262,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
             if (kind == BillKind.CARD) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SavedCardType.entries.forEach { type ->
                         FilterChip(cardType == type.name, { cardType = type.name }, label = { Text(type.label) }, colors = billChipColors())
                     }
@@ -270,14 +283,26 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
             val dateTitle = when {
                 trial -> "Trial ends / first charge"
                 kind == BillKind.SUBSCRIPTION -> "Next renewal"
+                kind == BillKind.CARD && original != null -> "Next & future due dates"
                 else -> "Next due date"
             }
-            if (creditOrBill) EditorOption(if (kind == BillKind.CARD && original != null) "Next & future due dates" else dateTitle, date?.let(::shortBillDate) ?: if (kind == BillKind.CARD) "Optional" else "Choose a date",
+            if (creditOrBill) EditorOption(dateTitle,
+                date?.let(::shortBillDate) ?: if (kind == BillKind.CARD) "Optional" else "Choose a date",
                 { showDate = true }, icon = { Icon(Icons.Default.CalendarToday, null) })
+            if (kind == BillKind.BILL || kind == BillKind.CARD && date != null) {
+                RepeatOptions(listOf(BillRepeat.ONCE, BillRepeat.WEEKLY, BillRepeat.MONTHLY, BillRepeat.YEARLY), chosenRepeat) {
+                    repeat = it.name
+                }
+            }
             if (kind == BillKind.EMI) {
                 OutlinedTextField(installments, { installments = it.filter(Char::isDigit).take(3) }, Modifier.fillMaxWidth(),
                     enabled = canChangeTerms, label = { Text("Total installments") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (canChangeTerms || alreadyPaid.isNotBlank()) {
+                    OutlinedTextField(alreadyPaid, { alreadyPaid = it.filter(Char::isDigit).take(3) }, Modifier.fillMaxWidth(),
+                        enabled = canChangeTerms, label = { Text("Installments already paid (optional)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                }
                 val count = installments.toIntOrNull()
                 val nextIndex = maxOf(initialNumber ?: 0, alreadyPaid.toIntOrNull() ?: 0)
                 val estimatedEnd = if (date != null && count != null && count > nextIndex) {
@@ -299,21 +324,15 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                 else reminderSummary(leads.toList(), LocalTime.parse(time)), { showReminders = true },
                 icon = { Icon(Icons.Default.Schedule, null) })
             if (kind == BillKind.SUBSCRIPTION) {
-                EditorOption("Billing card", if (linkedCard == null) "Optional" else "Linked", { showCardLink = true })
+                EditorOption("Billing card", if (linkedCard == null) "Optional" else billingCardLabel ?: "Unavailable", { showCardLink = true })
             }
-            if (kind != BillKind.SUBSCRIPTION) {
+            if (kind == BillKind.CARD || kind == BillKind.EMI) {
                 TextButton(onClick = { showMore = !showMore }) { Text(if (showMore) "Fewer options" else "More options") }
                 AnimatedVisibility(showMore) {
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        if (kind == BillKind.CARD && creditOrBill || kind == BillKind.BILL) {
-                            RepeatOptions(listOf(BillRepeat.ONCE, BillRepeat.MONTHLY, BillRepeat.YEARLY), chosenRepeat) { repeat = it.name }
-                        }
                         if (kind == BillKind.CARD) EditorOption("Card design", listOf("Product or bank art", "Deep tones", "Soft contrast")[design],
                             { showDesign = true })
                         if (kind == BillKind.EMI) {
-                            OutlinedTextField(alreadyPaid, { alreadyPaid = it.filter(Char::isDigit).take(3) },
-                                Modifier.fillMaxWidth(), enabled = canChangeTerms, singleLine = true,
-                                label = { Text("Installments already paid") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                             OutlinedTextField(total, { total = it.take(18) }, Modifier.fillMaxWidth(), enabled = canChangeTerms,
                                 label = { Text("Total repayment (optional)") }, singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -321,18 +340,25 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                     }
                 }
             }
-            if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(6.dp))
             Spacer(Modifier.height(4.dp))
         }
-        Button(onClick = { save() }, enabled = !saving, modifier = Modifier.fillMaxWidth().imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp)) {
-            Text(if (saving) "Saving…" else "Save")
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            error?.let { message ->
+                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            Button(onClick = { save() }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (saving) "Saving…" else if (original == null) "Add $label" else "Save changes")
+            }
         }
     }
 
     if (showBank) BankPicker(bank, { showBank = false }) {
-        if (bank != it) product = ""
+        if (bank != it) {
+            if (title.isBlank() || title == bank || CardArts.forBank(bank).any { preset -> preset.name == title }) title = it
+            product = ""
+        }
         bank = it
         showBank = false
     }
@@ -350,7 +376,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                     BillRow(preset.name, null, BillKind.CARD, onClick = {
                         product = preset.id
                         design = 0
-                        if (title.isBlank() || products.any { it.name == title }) title = preset.name
+                        if (title.isBlank() || title == bank || products.any { it.name == title }) title = preset.name
                         showProducts = false
                     }, card = sample) {
                         if (product == preset.id) Text("Selected", style = MaterialTheme.typography.labelMedium)
@@ -389,10 +415,10 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
             BillSection("Billing card")
             BillItems { items ->
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { TextButton(onClick = { linkedCard = null; showCardLink = false }) { Text("No linked card") } }
+                    item { TextButton(onClick = { linkedCard = null; billingCardLabel = null; showCardLink = false }) { Text("No linked card") } }
                     items(items.filter { it.kind == BillKind.CARD && !it.archived }, key = { it.id }) { card ->
                         BillRow(card.title, card.lastFour.takeIf(String::isNotBlank)?.let { "•• $it" }, BillKind.CARD,
-                            { linkedCard = card.id; showCardLink = false })
+                            { linkedCard = card.id; billingCardLabel = card.title; showCardLink = false }, card = card)
                     }
                 }
             }
@@ -406,7 +432,8 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
                 startNumber = firstNumber, installments = installments.toIntOrNull(), autoPay = autoPay,
                 trialNumber = if (trial) firstNumber else null)
         }
-        BillReminderSheet(draft, leads.toList(), LocalTime.parse(time), { showReminders = false }) { selected, chosen ->
+        BillReminderSheet(draft.copy(leads = leads.toSet(), remindAt = LocalTime.parse(time)),
+            close = { showReminders = false }) { selected, chosen ->
             leads = selected.toIntArray()
             time = chosen.toString()
             showReminders = false
@@ -421,7 +448,7 @@ internal fun BillEditor(kind: BillKind, original: Bill? = null, close: () -> Uni
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BillSection("Card design")
             listOf("Product or bank art", "Deep tones", "Soft contrast").forEachIndexed { index, style ->
-                BillCardFace(Bill(id, kind, style, bank = bank, design = index), Modifier.fillMaxWidth().height(84.dp)
+                BillCardFace(Bill(id, kind, style, bank = bank, design = index, cardProduct = product), Modifier.fillMaxWidth().height(84.dp)
                     .clip(BillPanelShape).clickable { design = index; showDesign = false }, compact = true)
             }
         }
@@ -443,11 +470,12 @@ internal fun EditorOption(title: String, value: String, onClick: () -> Unit, ico
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RepeatOptions(options: List<BillRepeat>, current: BillRepeat, select: (BillRepeat) -> Unit) {
     Column {
         Text("Repeat", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             options.forEach { value -> FilterChip(current == value, { select(value) }, label = { Text(value.label) }, colors = billChipColors()) }
         }
     }
@@ -456,8 +484,10 @@ private fun RepeatOptions(options: List<BillRepeat>, current: BillRepeat, select
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BillDateDialog(current: LocalDate?, removable: Boolean, close: () -> Unit, select: (LocalDate?) -> Unit) {
+    val today = todayForBills()
     val state = rememberDatePickerState(
-        initialSelectedDateMillis = (current ?: LocalDate.now()).toEpochDay() * 86_400_000L,
+        initialSelectedDateMillis = current?.toEpochDay()?.times(86_400_000L),
+        initialDisplayedMonthMillis = (current ?: today).toEpochDay() * 86_400_000L,
         yearRange = 1900..2199,
     )
     DatePickerDialog(onDismissRequest = close, confirmButton = {
@@ -466,72 +496,109 @@ internal fun BillDateDialog(current: LocalDate?, removable: Boolean, close: () -
     }, dismissButton = {
         if (removable && current != null) TextButton(onClick = { select(null) }) { Text("Remove date") }
         else TextButton(onClick = close) { Text("Cancel") }
-    }) { DatePicker(state) }
+    }) {
+        Column {
+            Row(Modifier.padding(start = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { select(today) }) { Text("Today") }
+                TextButton(onClick = { select(today.plusDays(1)) }) { Text("Tomorrow") }
+            }
+            DatePicker(state)
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun BillReminderSheet(
-    schedule: Bill, current: List<Int>, initialTime: LocalTime, close: () -> Unit,
+internal fun BillReminderSheet(
+    schedule: Bill, close: () -> Unit, saving: Boolean = false,
     save: (Set<Int>, LocalTime) -> Unit,
 ) {
-    var selected by rememberSaveable { mutableStateOf(current.toIntArray()) }
-    var time by rememberSaveable { mutableStateOf(initialTime.toString()) }
+    var selected by rememberSaveable(schedule.id) { mutableStateOf(schedule.leads.toIntArray()) }
+    var time by rememberSaveable(schedule.id) { mutableStateOf(schedule.remindAt.toString()) }
     var pickingTime by rememberSaveable { mutableStateOf(false) }
+    var showCustom by rememberSaveable { mutableStateOf(false) }
+    var customDays by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
-    val draft = schedule.copy(leads = selected.toSet(), remindAt = LocalTime.parse(time))
+    val pendingCustom = showCustom && customDays.isNotBlank()
+    val customLead = customDays.toIntOrNull()?.takeIf { it in 1..60 && (it in selected || selected.size < 10) }
+    val draftLeads = selected.toSet() + listOfNotNull(customLead.takeIf { pendingCustom })
+    val draft = schedule.copy(leads = draftLeads, remindAt = LocalTime.parse(time))
     val kind = schedule.kind
     val trial = schedule.next(todayForBills())?.isTrial == true
     val now = ZonedDateTime.now()
-    // Preview the draft schedule with the same alert rules used by the scheduler.
     val next = remember(draft, now.toLocalDate(), now.hour, now.minute) { BillReminders.nextAlert(context, draft, now) }
     var blocked by remember { mutableStateOf(BillReminders.notificationsBlocked(context, kind)) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         blocked = BillReminders.notificationsBlocked(context, kind)
     }
-    ModalBottomSheet(onDismissRequest = close) {
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) close() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BillSection("Remind me")
-            if (kind == BillKind.CARD) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BillCardThumb(schedule)
-                    Column {
-                        Text(schedule.title.ifBlank { "Card reminder" }, style = MaterialTheme.typography.titleMedium)
-                        val bank = schedule.bank
-                        if (bank.isNotBlank()) Text(bank, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (kind == BillKind.CARD) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BillCardThumb(schedule)
+                        Column {
+                            Text(schedule.title.ifBlank { "Card reminder" }, style = MaterialTheme.typography.titleMedium)
+                            if (schedule.bank.isNotBlank()) Text(schedule.bank, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (blocked) BillRow("Notifications are off", "Open Android settings", kind, onClick = {
+                    BillReminders.openNotificationSettings(context, kind)
+                })
+                if (next != null) Text("Next alert · ${shortBillDate(next.toLocalDate())} · ${reminderTime(next.toLocalTime())}",
+                    style = MaterialTheme.typography.bodyMedium)
+                EditorOption("Time", reminderTime(LocalTime.parse(time)), { pickingTime = true },
+                    icon = { Icon(Icons.Default.Schedule, null) })
+                if (schedule.autoPay && !trial) {
+                    BillSwitch("Check after due date", selected.isNotEmpty(),
+                        { selected = if (it) intArrayOf(3) else intArrayOf() })
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val presets = if (kind == BillKind.SUBSCRIPTION && schedule.repeat == BillRepeat.YEARLY)
+                            listOf(30, 14, 7, 5, 3, 2, 1, 0) else listOf(7, 5, 3, 2, 1, 0)
+                        (presets + selected.toList()).distinct().sortedDescending().forEach { value ->
+                            FilterChip(selected = value in selected, enabled = value in selected || selected.size < 10, onClick = {
+                                selected = if (value in selected) selected.filterNot { it == value }.toIntArray() else selected + value
+                            }, label = { Text(when (value) {
+                                0 -> if (kind == BillKind.SUBSCRIPTION) "On renewal day" else "On due date"
+                                1 -> "1 day before"
+                                else -> "$value days before"
+                            }) }, colors = billChipColors())
+                        }
+                        FilterChip(showCustom, { showCustom = !showCustom }, enabled = selected.size < 10 || showCustom,
+                            label = { Text("Custom") }, colors = billChipColors())
+                    }
+                    AnimatedVisibility(showCustom) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(customDays, { customDays = it.filter { digit -> digit in '0'..'9' }.take(2) },
+                                Modifier.weight(1f), singleLine = true, label = { Text("Days before (1–60)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                            TextButton(enabled = customLead != null, onClick = {
+                                val lead = customLead ?: return@TextButton
+                                if (lead !in selected) selected += lead
+                                customDays = ""
+                                showCustom = false
+                            }) { Text("Add") }
+                        }
                     }
                 }
             }
-            if (blocked) BillRow("Notifications are off", "Tap to open Android settings", kind, onClick = {
-                BillReminders.initializeChannels(context)
-                val manager = context.getSystemService(android.app.NotificationManager::class.java)
-                val settings = if (manager.areNotificationsEnabled()) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
-                    else Settings.ACTION_APP_NOTIFICATION_SETTINGS
-                context.startActivity(Intent(settings).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel))
-            })
-            if (next != null) Text("Next alert · ${shortBillDate(next.toLocalDate())} · ${reminderTime(next.toLocalTime())}",
-                style = MaterialTheme.typography.bodyMedium)
-            EditorOption("Time", reminderTime(LocalTime.parse(time)), { pickingTime = true }, icon = { Icon(Icons.Default.Schedule, null) })
-            if (schedule.autoPay && !trial) {
-                BillSwitch("Check after due date", selected.isNotEmpty(), { selected = if (it) intArrayOf(3) else intArrayOf() })
-            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = if (kind == BillKind.SUBSCRIPTION && schedule.repeat == BillRepeat.YEARLY) listOf(30, 14, 7, 5, 3, 2, 1, 0)
-                    else listOf(7, 5, 3, 2, 1, 0)
-                (presets + selected.toList()).distinct().sortedDescending().forEach { value ->
-                    FilterChip(selected = value in selected, enabled = value in selected || selected.size < 10, onClick = {
-                        selected = if (value in selected) selected.filterNot { it == value }.toIntArray() else selected + value
-                    }, label = { Text(when (value) {
-                        0 -> if (kind == BillKind.SUBSCRIPTION) "On renewal day" else "On due date"
-                        1 -> "1 day before"
-                        else -> "$value days before"
-                    }) }, colors = billChipColors())
-                }
-            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = { selected = intArrayOf() }, enabled = selected.isNotEmpty()) { Text("Turn off") }
-                Button(onClick = { save(selected.toSet(), LocalTime.parse(time)) }, modifier = Modifier.weight(1f)) { Text("Done") }
+                TextButton(onClick = {
+                    selected = intArrayOf()
+                    customDays = ""
+                    showCustom = false
+                }, enabled = !saving && (selected.isNotEmpty() || pendingCustom)) { Text("Turn off") }
+                Button(onClick = { save(draftLeads, LocalTime.parse(time)) }, enabled = !saving && (!pendingCustom || customLead != null),
+                    modifier = Modifier.weight(1f)) { Text(if (saving) "Saving…" else "Done") }
             }
         }
     }

@@ -102,6 +102,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import com.focusbyrj.app.data.bills.BillCycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -872,7 +875,7 @@ fun MainAppScreen(
                             navController = navController
                         )
                         com.focusbyrj.app.ui.screens.bills.BillsScreen(
-                            open = { navController.navigate("bills/item/$it") },
+                            open = { id, cycle -> navController.navigate(MainNavigation.billItem(id, cycle)) },
                             library = { navController.navigate("bills/library/${it.name}") },
                             add = { navController.navigate("bills/add/${it.name}") },
                         )
@@ -884,27 +887,36 @@ fun MainAppScreen(
                         kind,
                         back = { navController.popBackStack() },
                         add = { navController.navigate("bills/add/${kind.name}") },
-                        open = { navController.navigate("bills/item/$it") },
+                        open = { navController.navigate(MainNavigation.billItem(it)) },
                         cardTransition = { sharedCards.walletCardTransition(it, this) },
                     )
                 }
                 composable("bills/add/{kind}") { entry ->
                     val kind = com.focusbyrj.app.data.bills.BillKind.valueOf(checkNotNull(entry.arguments?.getString("kind")))
-                    com.focusbyrj.app.ui.screens.bills.BillEditor(kind) { navController.popBackStack() }
+                    com.focusbyrj.app.ui.screens.bills.BillEditor(kind, onAdded = { id ->
+                        navController.navigate(MainNavigation.billItem(id)) {
+                            popUpTo(entry.destination.id) { inclusive = true }
+                        }
+                    }) { navController.popBackStack() }
                 }
                 composable("bills/edit/{id}") { entry ->
                     com.focusbyrj.app.ui.screens.bills.ExistingBillEditor(checkNotNull(entry.arguments?.getString("id"))) {
                         navController.popBackStack()
                     }
                 }
-                composable("bills/item/{id}") { entry ->
+                composable(MainNavigation.BILL_ITEM, arguments = listOf(navArgument("cycle") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                })) { entry ->
                     val id = checkNotNull(entry.arguments?.getString("id"))
                     com.focusbyrj.app.ui.screens.bills.BillDetail(
                         id,
                         back = { navController.popBackStack() },
                         edit = { navController.navigate("bills/edit/$id") },
-                        open = { navController.navigate("bills/item/$it") },
+                        open = { navController.navigate(MainNavigation.billItem(it)) },
                         cardTransition = { sharedCards.walletCardTransition(it, this) },
+                        reminderCycle = entry.arguments?.getString("cycle")?.let(BillCycle::parse),
                     )
                 }
                 composable(Screen.AddRestriction.route) {

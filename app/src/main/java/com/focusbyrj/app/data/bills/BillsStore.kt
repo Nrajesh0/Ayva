@@ -49,13 +49,21 @@ internal object BillsStore {
     }
 
     fun findOpen(context: Context, id: String, number: Int, due: LocalDate): BillOccurrence? =
-        snapshot(context).firstOrNull { it.id == id }?.openOccurrence(number, due)
+        snapshot(context).firstOrNull { it.id == id }?.openOccurrence(BillCycle(number, due))
 
-    fun complete(context: Context, id: String, number: Int, due: LocalDate, recorded: LocalDate): BillCompletion? {
+    fun complete(context: Context, item: BillOccurrence, recorded: LocalDate): BillCompletion? =
+        complete(context, item.bill.id, item.number, item.due, recorded, item)
+
+    fun complete(context: Context, id: String, number: Int, due: LocalDate, recorded: LocalDate,
+        reviewed: BillOccurrence? = null,
+    ): BillCompletion? {
         var receipt: BillCompletion? = null
         change(context) { items ->
             items.map { bill ->
-                val event = bill.takeIf { it.id == id }?.openOccurrence(number, due) ?: return@map bill
+                val event = bill.takeIf { it.id == id }?.openOccurrence(BillCycle(number, due)) ?: return@map bill
+                if ((bill.autoPay || event.isTrial) && recorded < event.due) return@map bill
+                if (reviewed != null && (event.amount != reviewed.amount || event.isTrial != reviewed.isTrial ||
+                        bill.autoPay != reviewed.bill.autoPay || bill.currency != reviewed.bill.currency)) return@map bill
                 val result = BillCompletion(number, event.due, recorded, event.amount)
                 receipt = result
                 bill.copy(completions = bill.completions + result)
@@ -73,11 +81,6 @@ internal object BillsStore {
                 bill.copy(completions = bill.completions - receipt)
             } else bill
         }
-    }
-
-    private fun Bill.openOccurrence(number: Int, due: LocalDate): BillOccurrence? {
-        if (ended || paused || archived || completions.any { it.number == number }) return null
-        return occurrence(number)?.takeIf { it.due == due }
     }
 
     private fun change(context: Context, update: (List<Bill>) -> List<Bill>) = MaintenanceGate.write {

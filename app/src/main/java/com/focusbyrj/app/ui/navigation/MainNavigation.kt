@@ -1,6 +1,7 @@
 package com.focusbyrj.app.ui.navigation
 
 import android.content.Intent
+import com.focusbyrj.app.data.bills.BillCycle
 
 /** The launch picker, dock and external entry points share the same destinations. */
 internal object MainNavigation {
@@ -12,7 +13,17 @@ internal object MainNavigation {
 
     private val billDetail = Regex("bills/item/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
-    fun isBillDetail(route: String): Boolean = billDetail.matches(route)
+    const val BILL_ITEM = "bills/item/{id}?cycle={cycle}"
+
+    fun billItem(id: String, cycle: BillCycle? = null): String =
+        "bills/item/$id" + (cycle?.let { "?cycle=${it.token}" } ?: "")
+
+    fun isBillDetail(route: String): Boolean {
+        val query = route.indexOf('?')
+        if (query == -1) return billDetail.matches(route)
+        return billDetail.matches(route.substring(0, query)) &&
+            route.startsWith("?cycle=", query) && BillCycle.parse(route.substring(query + "?cycle=".length)) != null
+    }
 
     fun destination(route: String?): String? = when {
         route == "empty_tab" || route == "time" -> Screen.Bills.route

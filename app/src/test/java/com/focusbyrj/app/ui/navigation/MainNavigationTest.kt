@@ -116,4 +116,13 @@ class MainNavigationTest {
         assertNull(MainLaunchRequest.consume(Intent(Intent.ACTION_MAIN)))
         assertNull(MainLaunchRequest.consume(null))
     }
+
+    @Test fun billReminderRoutesAllowOnlyValidCycleAndDate() {
+        val base = "bills/item/00000000-0000-1000-8000-000000000001"
+        val valid = "$base?cycle=12_2026-12-05"
+        assertEquals(valid, MainNavigation.destination(valid))
+        assertNull(MainNavigation.destination("$base?cycle=12_2026-02-31"))
+        assertNull(MainNavigation.destination("$base?cycle=99_2026-12-05&extra=true"))
+        assertNull(MainNavigation.destination("$base?cycle=15700_2026-12-05"))
+    }
 }

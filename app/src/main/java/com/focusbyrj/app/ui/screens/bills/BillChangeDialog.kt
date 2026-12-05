@@ -86,7 +86,12 @@ internal fun BillChangeDialog(
                     BillChange.CYCLE -> Text("Only this payment changes.")
                     BillChange.PRICE -> Text("New price from ${shortBillDate(requireNotNull(event).due)}.")
                     BillChange.END -> Text("Future reminders stop. Your history stays.")
-                    BillChange.REVISE -> Text("Use the revised terms from your lender. Recorded payments stay.")
+                    BillChange.REVISE -> {
+                        Text("Use the revised terms from your lender. Recorded payments stay.")
+                        if (event != null && bill.adjustments.keys.any { it >= event.number }) {
+                            Text("This replaces adjustments to future installments.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
                 if (change == BillChange.CYCLE || change == BillChange.REVISE) {
                     EditorOption(if (change == BillChange.REVISE) "Next due date" else "Due date", shortBillDate(due),

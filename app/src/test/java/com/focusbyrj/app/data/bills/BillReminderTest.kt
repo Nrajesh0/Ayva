@@ -9,6 +9,8 @@ import com.focusbyrj.app.service.BillReminders
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import com.focusbyrj.app.ui.navigation.MainNavigation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -71,5 +73,47 @@ class BillReminderTest {
         BillsStore.save(app, trial.copy(endedOn = due.minusDays(3)), trial)
         BillReminders.reconcile(app, now.plusSeconds(60), ZoneOffset.UTC)
         assertEquals(listOf(BillKind.EMI.channel), manager.activeNotifications.map { it.notification.channelId })
+    }
+
+    @Test fun missedReminderAcrossMidnightIsDeliveredOnlyOnceAndOpensItsPayment() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val due = LocalDate.parse("2026-12-04")
+        val bill = Bill(kind = BillKind.EMI, title = "Loan", start = due, repeat = BillRepeat.MONTHLY,
+            amount = 500_000, installments = 4, leads = setOf(0), remindAt = java.time.LocalTime.of(23, 30))
+        BillsStore.save(app, bill, null)
+        val now = Instant.parse("2026-12-05T00:30:00Z")
+        val manager = app.getSystemService(NotificationManager::class.java)
+        BillReminders.reconcile(app, now, ZoneOffset.UTC)
+        val notice = manager.activeNotifications.single().notification
+        val intent = Shadows.shadowOf(notice.contentIntent).savedIntent
+        assertEquals(MainNavigation.billItem(bill.id, BillCycle(0, due)), MainNavigation.destination(intent.getStringExtra("navigate_to")))
+        manager.cancelAll()
+        BillReminders.reconcile(app, now.plusSeconds(5), ZoneOffset.UTC)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test fun snoozingAnOverduePaymentSuppressesItsNormalAlertsAndUpdatesThePreview() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val due = LocalDate.parse("2026-12-04")
+        val bill = Bill(kind = BillKind.BILL, title = "Rent", start = due, leads = setOf(0),
+            remindAt = java.time.LocalTime.of(23, 30))
+        BillsStore.save(app, bill, null)
+        val until = Instant.parse("2026-12-05T09:00:00Z")
+        val now = Instant.parse("2026-12-05T00:30:00Z")
+        app.getSharedPreferences("bills_alarm_state", 0).edit()
+            .putLong("snooze/${bill.next()!!.key}", until.toEpochMilli()).commit()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        assertFalse(BillReminders.canSnooze(bill.next()!!, ZonedDateTime.ofInstant(now.minusSeconds(7200), ZoneOffset.UTC)))
+        assertTrue(BillReminders.canSnooze(bill.next()!!, ZonedDateTime.ofInstant(now, ZoneOffset.UTC)))
+        assertEquals(until, BillReminders.nextAlert(app, bill, ZonedDateTime.ofInstant(now, ZoneOffset.UTC))?.toInstant())
+        BillReminders.reconcile(app, now, ZoneOffset.UTC)
+        assertTrue(manager.activeNotifications.isEmpty())
+        BillReminders.reconcile(app, until, ZoneOffset.UTC)
+        assertEquals(1, manager.activeNotifications.size)
+        manager.cancelAll()
+        BillReminders.reconcile(app, until.plusSeconds(1), ZoneOffset.UTC)
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 }
