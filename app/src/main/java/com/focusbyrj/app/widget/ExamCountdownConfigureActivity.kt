@@ -232,11 +232,11 @@ internal fun ExamCountdownConfigScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Exam details", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = {
-                    val issue = runCatching { exam.copy(zone = exam.zone.trim()).validate() }.exceptionOrNull()
-                    if (issue == null) editing = false else error = issue.message ?: "Check exam details."
+                    // Done returns to the schedule, where incomplete drafts can still be corrected.
+                    error = runCatching { exam.copy(zone = exam.zone.trim()).validate() }.exceptionOrNull()?.message
+                    editing = false
                 }) { Text("Done") }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedTextField(exam.name, { edit(exam.copy(name = it.take(100))) }, label = { Text("Exam name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             WidgetEditorRow("Date", exam.date, onClick = { pickDate(false) })
             WidgetEditorRow("Time", exam.time, onClick = {

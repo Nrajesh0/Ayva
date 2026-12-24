@@ -63,7 +63,12 @@ class ExamWidgetTest {
                 }
             }
             capture(view, "study-$design")
-            capture(apply(value, 180, 140), "small-$design")
+            val small = apply(value, 180, 140)
+            if (design == "AGENDA") {
+                val row = small.findViewById<android.view.ViewGroup>(R.id.exam_list).getChildAt(0)
+                assertEquals(View.VISIBLE, row.findViewById<View>(R.id.exam_date).visibility)
+            }
+            capture(small, "small-$design")
         }
     }
 
