@@ -105,6 +105,11 @@ class AppEntryFlowUiTest {
             com.focusbyrj.app.data.bills.BillsStore.snapshot(app).any { it.title == "Travel card" }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Cards", substring = false).fetchSemanticsNodes().isNotEmpty() }
+        // Saving opens the new card. Return to the dashboard before opening its library.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Add bill or card").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Cards", substring = false).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Travel card").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("Travel card").onFirst().assertIsDisplayed()

@@ -221,10 +221,13 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                 val snoozeItem = first?.takeIf { BillReminders.canSnooze(it) }
                 if (snoozeItem != null && active) item("snooze") {
                     var snoozeMessage by remember(snoozeItem.key) { mutableStateOf<String?>(null) }
-                    EditorOption("Snooze", snoozeMessage ?: formatBillAlert(BillReminders.snoozeUntil()), onClick = {
+                    var choosing by remember(snoozeItem.key) { mutableStateOf(false) }
+                    EditorOption("Snooze", snoozeMessage ?: "Choose a time", onClick = { choosing = true })
+                    fun postpone(choice: BillReminders.Snooze) {
+                        choosing = false
                         scope.launch(Dispatchers.Main.immediate) {
                             try {
-                                val until = BillReminders.snooze(context, snoozeItem)
+                                val until = BillReminders.snooze(context, snoozeItem, choice)
                                 alertRefresh++
                                 snoozeMessage = if (until != null) "Snoozed · ${formatBillAlert(until)}" else "Reminder unavailable"
                             } catch (cancelled: CancellationException) {
@@ -233,7 +236,18 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
                                 snoozeMessage = "Couldn’t snooze. Try again."
                             }
                         }
-                    })
+                    }
+                    if (choosing) AlertDialog(
+                        onDismissRequest = { choosing = false },
+                        title = { Text("Remind me again") },
+                        text = {
+                            Column {
+                                TextButton(onClick = { postpone(BillReminders.Snooze.HOUR) }) { Text("In 1 hour") }
+                                TextButton(onClick = { postpone(BillReminders.Snooze.TOMORROW) }) { Text("Tomorrow at 9 AM") }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
+                    )
                 }
                 val linked = records.firstOrNull { it.id == bill.linkedCard && it.kind == BillKind.CARD }
                 if (linked != null) item("billing-card") {

@@ -93,6 +93,26 @@ class BillReminderTest {
         assertTrue(manager.activeNotifications.isEmpty())
     }
 
+    @Test fun snoozeDoesNotLoseTheDueDayAlert() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val now = ZonedDateTime.parse("2026-12-01T23:20:00Z")
+        val until = BillReminders.snoozeUntil(BillReminders.Snooze.HOUR, now)
+        assertEquals(now.plusHours(1), until)
+        assertEquals(ZonedDateTime.parse("2026-12-02T09:00:00Z"),
+            BillReminders.snoozeUntil(BillReminders.Snooze.TOMORROW, now))
+        val bill = Bill(kind = BillKind.BILL, title = "Rent", start = LocalDate.parse("2026-12-04"), leads = setOf(3, 0))
+        BillsStore.save(app, bill, null)
+        app.getSharedPreferences("bills_alarm_state", 0).edit()
+            .putLong("snooze/${bill.next()!!.key}", until.toInstant().toEpochMilli()).commit()
+        assertEquals(until, BillReminders.nextAlert(app, bill, now))
+        val dueAlert = ZonedDateTime.parse("2026-12-04T09:00:00Z")
+        assertEquals(dueAlert, BillReminders.nextAlert(app, bill, until))
+        BillReminders.reconcile(app, until.toInstant(), ZoneOffset.UTC)
+        val alarm = app.getSystemService(android.app.AlarmManager::class.java)
+        assertTrue(Shadows.shadowOf(alarm).scheduledAlarms.any { it.triggerAtTime == dueAlert.toInstant().toEpochMilli() })
+    }
+
     @Test fun snoozingAnOverduePaymentSuppressesItsNormalAlertsAndUpdatesThePreview() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)

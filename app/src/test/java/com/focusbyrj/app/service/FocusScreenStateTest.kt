@@ -24,6 +24,8 @@ import org.robolectric.util.ReflectionHelpers
 class FocusScreenStateTest {
     @Test fun coldScreenOffStartDoesNotPollAndUnlockRestartsMonitoring() {
         val app = RuntimeEnvironment.getApplication()
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        app.getSharedPreferences("bubble_prefs", 0).edit().putBoolean("bubble_enabled", true).commit()
         val power = app.getSystemService(PowerManager::class.java)
         shadowOf(power).setIsInteractive(false)
         val focus = FocusApplication()
@@ -41,6 +43,14 @@ class FocusScreenStateTest {
             app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(ReflectionHelpers.getField<Job>(service, "monitoringJob").isActive)
+            // No foreground usage events were recorded while the screen was off.
+            runBlocking {
+                kotlinx.coroutines.withTimeout(5_000L) {
+                    while (shadowOf(app).nextStartedService?.component?.className != BubbleService::class.java.name) {
+                        kotlinx.coroutines.delay(20)
+                    }
+                }
+            }
             shadowOf(power).setIsInteractive(false)
             app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
             shadowOf(Looper.getMainLooper()).idle()

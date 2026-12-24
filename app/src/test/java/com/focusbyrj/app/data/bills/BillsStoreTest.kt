@@ -17,6 +17,15 @@ class BillsStoreTest {
     private val context get() = ApplicationProvider.getApplicationContext<Application>()
     private val due = LocalDate.of(2026, 12, 8)
 
+    @Test fun billAmountSurvivesPaymentAndUndo() {
+        val rent = Bill(kind = BillKind.BILL, title = "Rent", start = due, amount = 150_000)
+        BillsStore.save(context, rent, null)
+        val receipt = BillsStore.complete(context, rent.next()!!, due)!!
+        assertEquals(150_000L, BillsStore.snapshot(context).single().completions.single().amount)
+        BillsStore.undo(context, rent.id, receipt)
+        assertEquals(150_000L, BillsStore.snapshot(context).single().next()?.amount)
+    }
+
     @Test fun staleActionsCannotSettleAnEditedCycleAndCompletionIsIdempotent() {
         val bill = Bill(kind = BillKind.BILL, title = "Electricity", start = due, repeat = BillRepeat.MONTHLY)
         BillsStore.save(context, bill, null)
