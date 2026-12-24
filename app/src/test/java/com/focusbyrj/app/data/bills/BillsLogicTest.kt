@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BillsLogicTest {
+    @Test fun dashboardKeepsCurrenciesSeparateAndIncludesUndatedCardsInSearch() {
+        val today = date("2027-01-30")
+        val rent = Bill(kind = BillKind.BILL, title = "Rent", start = today, amount = 50_000)
+        val utility = rent.copy(id = java.util.UUID.randomUUID().toString(), title = "Water", amount = null)
+        val usd = Bill(kind = BillKind.BILL, title = "Travel", start = today.plusDays(2), currency = "USD", amount = 300)
+        val card = Bill(kind = BillKind.CARD, title = "Travel card", lastFour = "0906")
+        val records = listOf(rent, utility, usd, card)
+        records.forEach(Bill::validate)
+        assertEquals(listOf(card), records.filter { it.matchesSearch(" 0906 ") })
+        assertEquals(listOf(usd, card), records.filter { it.matchesSearch("TRAVEL") })
+        val month = BillsAgenda.open(records, today, true)
+        assertEquals(2, month.size)
+        assertEquals(mapOf("INR" to 50_000L), month.knownTotals())
+        val upcoming = BillsAgenda.open(records, today, false)
+        assertEquals(mapOf("INR" to 50_000L, "USD" to 300L), upcoming.knownTotals())
+        assertEquals(listOf("Due today", "Within 7 days"), upcoming.map { it.agendaSection(today) }.distinct())
+        assertThrows(IllegalArgumentException::class.java) { rent.copy(amount = 0).validate() }
+    }
+
     @Test fun monthlyAndLeapYearOccurrencesKeepTheirOriginalAnchor() {
         val month = Bill(kind = BillKind.CARD, title = "Card", start = date("2027-01-31"), repeat = BillRepeat.MONTHLY)
         assertEquals(date("2027-02-28"), month.occurrence(1)?.due)

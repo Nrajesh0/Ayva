@@ -14,7 +14,7 @@ internal enum class BillKind(val label: String, val channel: String) {
     BILL("Other bill", "bill_due_dates"),
     EMI("EMI / Loan", "installment_due_dates");
 
-    val hasPrice get() = this == SUBSCRIPTION || this == EMI
+    val requiresPrice get() = this == SUBSCRIPTION || this == EMI
 }
 
 internal enum class SavedCardType(val label: String) { CREDIT("Credit"), DEBIT("Debit"), PREPAID("Prepaid") }
@@ -98,7 +98,7 @@ internal data class Bill(
         require(kind != BillKind.CARD || cardType == SavedCardType.CREDIT || start == null)
         require(kind == BillKind.SUBSCRIPTION || service.isEmpty() && linkedCard == null)
         require(linkedCard == null || runCatching { UUID.fromString(linkedCard).toString() == linkedCard }.getOrDefault(false))
-        require(amount == null && !kind.hasPrice || amount != null && kind.hasPrice && amount in 1..MAX_AMOUNT) { "Enter a valid amount." }
+        require(if (amount == null) !kind.requiresPrice else kind != BillKind.CARD && amount in 1..MAX_AMOUNT) { "Enter a valid amount." }
         require(runCatching { Currency.getInstance(currency).defaultFractionDigits in 0..3 }.getOrDefault(false)) { "Choose a valid currency." }
         if (kind == BillKind.SUBSCRIPTION) require(repeat != BillRepeat.ONCE) { "Choose how often it renews." }
         if (kind == BillKind.EMI) {
@@ -122,7 +122,7 @@ internal data class Bill(
         require(completions.all {
             it.number in previouslyPaid until MAX_OCCURRENCES &&
                 (kind != BillKind.EMI || it.number <= finalNumber) && it.due.year in 1900..2199 && it.recorded.year in 1900..2199 &&
-                (it.amount == null || kind.hasPrice && it.amount in 1..MAX_AMOUNT)
+                (it.amount == null || kind != BillKind.CARD && it.amount in 1..MAX_AMOUNT)
         })
         require(!archived || !pinned)
         require(cardProduct.isEmpty() || kind == BillKind.CARD && cardProduct.matches(Regex("[a-z0-9_]{1,40}")))
@@ -268,6 +268,23 @@ internal data class BillOccurrence(val bill: Bill, val number: Int, val due: Loc
     fun alerts(): List<Pair<Int, LocalDateTime>> =
         if (bill.autoPay && !isTrial && bill.leads.isNotEmpty()) listOf(-1 to due.plusDays(1).atTime(bill.remindAt))
         else bill.leads.map { it to due.minusDays(it.toLong()).atTime(bill.remindAt) }
+}
+
+internal fun Bill.matchesSearch(query: String): Boolean {
+    val term = query.trim()
+    return term.isEmpty() || listOf(title, bank, lastFour, kind.label, service).any { it.contains(term, ignoreCase = true) }
+}
+
+internal fun List<BillOccurrence>.knownTotals(): Map<String, Long> =
+    filter { it.amount != null }.groupBy { it.bill.currency }.toSortedMap()
+        .mapValues { (_, items) -> items.sumOf { requireNotNull(it.amount) } }
+
+internal fun BillOccurrence.agendaSection(today: LocalDate): String = when {
+    due < today -> "Past due · review"
+    due == today -> "Due today"
+    due == today.plusDays(1) -> "Tomorrow"
+    due <= today.plusDays(7) -> "Within 7 days"
+    else -> due.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy"))
 }
 
 internal object BillsAgenda {

@@ -103,7 +103,7 @@ internal fun BillEditor(
     var endDate by rememberSaveable { mutableStateOf(original?.finalDue?.toString().orEmpty()) }
     var alreadyPaid by rememberSaveable { mutableStateOf(original?.previouslyPaid?.takeIf { it > 0 }?.toString().orEmpty()) }
     var total by rememberSaveable { mutableStateOf(original?.repaymentTotal?.let { billAmountInput(it, startCurrency) }.orEmpty()) }
-    var leads by rememberSaveable { mutableStateOf((original?.leads ?: setOf(3)).toIntArray()) }
+    var leads by rememberSaveable { mutableStateOf((original?.leads ?: setOf(3, 0)).toIntArray()) }
     var time by rememberSaveable { mutableStateOf((original?.remindAt ?: LocalTime.of(9, 0)).toString()) }
     var showBank by rememberSaveable { mutableStateOf(false) }
     var showServices by rememberSaveable { mutableStateOf(false) }
@@ -145,7 +145,9 @@ internal fun BillEditor(
     fun currentDraft(): Bill {
         val paid = if (kind == BillKind.EMI) alreadyPaid.ifBlank { "0" }.toIntOrNull() ?: error("Enter the number of installments already paid.") else 0
         val count = if (kind == BillKind.EMI) installments.toIntOrNull() ?: error("Enter the total number of installments.") else null
-        val price = if (kind.hasPrice) parseBillAmount(amount, currency) ?: error("Enter a valid amount.") else null
+        val price = if (kind.requiresPrice || (kind == BillKind.BILL && amount.isNotBlank())) {
+            parseBillAmount(amount, currency) ?: error("Enter a valid amount.")
+        } else null
         val newTotal = if (kind == BillKind.EMI && total.isNotBlank()) parseBillAmount(total, currency) ?: error("Enter a valid total.") else null
         val changedDate = original == null || date != initialDate || chosenRepeat != startRepeat || original.previouslyPaid != paid
         val number = when {
@@ -268,10 +270,14 @@ internal fun BillEditor(
                     }
                 }
             }
-            if (kind.hasPrice) {
+            if (kind != BillKind.CARD) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(amount, { amount = it.take(18) }, Modifier.weight(1f), enabled = canChangeTerms,
-                        label = { Text(if (kind == BillKind.EMI) "Installment amount" else "Price") }, singleLine = true,
+                        label = { Text(when (kind) {
+                            BillKind.EMI -> "Installment amount"
+                            BillKind.BILL -> "Amount (optional)"
+                            else -> "Price"
+                        }) }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     Text(currency, style = MaterialTheme.typography.labelLarge)
                 }
@@ -319,7 +325,7 @@ internal fun BillEditor(
             if (kind == BillKind.EMI || kind == BillKind.SUBSCRIPTION) {
                 BillSwitch("Autopay", autoPay, { autoPay = it }, "Check payment the day after it’s due")
             }
-            if (creditOrBill) EditorOption("Remind me",
+            if (creditOrBill && (kind != BillKind.CARD || date != null)) EditorOption("Remind me",
                 if (autoPay && !trial && leads.isNotEmpty()) "After due date · ${reminderTime(LocalTime.parse(time))}"
                 else reminderSummary(leads.toList(), LocalTime.parse(time)), { showReminders = true },
                 icon = { Icon(Icons.Default.Schedule, null) })
@@ -349,7 +355,7 @@ internal fun BillEditor(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             Button(onClick = { save() }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (saving) "Saving…" else if (original == null) "Add $label" else "Save changes")
+                Text(if (saving) "Saving…" else if (original == null) "Save" else "Save changes")
             }
         }
     }
@@ -552,8 +558,14 @@ internal fun BillReminderSheet(
                 if (blocked) BillRow("Notifications are off", "Open Android settings", kind, onClick = {
                     BillReminders.openNotificationSettings(context, kind)
                 })
-                if (next != null) Text("Next alert · ${shortBillDate(next.toLocalDate())} · ${reminderTime(next.toLocalTime())}",
-                    style = MaterialTheme.typography.bodyMedium)
+                val preview = when {
+                    draftLeads.isEmpty() -> "Reminders off"
+                    draft.start == null -> "Choose a due date to schedule reminders."
+                    draft.paused -> "Resume reminders to receive alerts."
+                    next == null -> "No future alerts. Try a later time or select the due date."
+                    else -> "Next alert · ${shortBillDate(next.toLocalDate())} · ${reminderTime(next.toLocalTime())}"
+                }
+                Text(preview, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 EditorOption("Time", reminderTime(LocalTime.parse(time)), { pickingTime = true },
                     icon = { Icon(Icons.Default.Schedule, null) })
                 if (schedule.autoPay && !trial) {
@@ -633,6 +645,7 @@ private fun reminderTime(time: LocalTime) = time.format(DateTimeFormatter.ofLoca
 
 private fun reminderSummary(days: List<Int>, time: LocalTime) = when {
     days.isEmpty() -> "Off"
+    days.size == 2 && 0 in days -> "${days.max()}d before + due day · ${reminderTime(time)}"
     days.size != 1 -> "${days.size} reminders · ${reminderTime(time)}"
     days.single() == 0 -> "On the day · ${reminderTime(time)}"
     days.single() == 1 -> "1 day before · ${reminderTime(time)}"
