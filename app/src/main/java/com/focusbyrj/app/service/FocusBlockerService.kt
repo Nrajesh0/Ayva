@@ -196,6 +196,7 @@ class FocusBlockerService : Service() {
         if (!isScreenOn) return
         if (monitoringJob?.isActive == true) return
         monitoringJob = scope.launch {
+            var nextBubbleCheck = 0L
             while (isActive && isScreenOn) {
                 kotlin.runCatching {
                     val currentPackage = getForegroundPackage()
@@ -210,6 +211,13 @@ class FocusBlockerService : Service() {
                     } else if (isPermissionDialogInForeground) {
                         checkPermissionDialogState("")
                     }
+                }
+                // After process recreation there may be no recent usage event until
+                // the user switches apps. Recover the overlay even on a static screen.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now >= nextBubbleCheck) {
+                    nextBubbleCheck = now + 5_000L
+                    kotlin.runCatching { checkBubbleState() }
                 }
                 delay(350L)
             }
@@ -480,32 +488,16 @@ class FocusBlockerService : Service() {
         }.getOrNull()
     }
 
-    private var lastBubbleCheckTime = 0L
+    private fun checkBubbleState() {
+        if (isPermissionDialogInForeground || BubbleService.isSnoozed(this)) return
+        if (!BubbleService.isRunning) {
+            BubbleService.startIfEnabled(this)
+        } else {
+            sendBroadcast(Intent(BubbleService.ACTION_VERIFY_BUBBLE_STATE).setPackage(packageName))
+        }
+    }
 
     private suspend fun checkAndBlockApp(packageName: String) {
-        // Ensure Ayva Floating Bubble remains alive if enabled (throttled check)
-        val now = System.currentTimeMillis()
-        if (now - lastBubbleCheckTime > 5000L) {
-            lastBubbleCheckTime = now
-            try {
-                val bubblePrefs = getSharedPreferences("bubble_prefs", Context.MODE_PRIVATE)
-                val isBubbleEnabled = bubblePrefs.getBoolean("bubble_enabled", false)
-                val isSnoozed = BubbleService.isSnoozed(this)
-                if (isBubbleEnabled && !isSnoozed && android.provider.Settings.canDrawOverlays(this)) {
-                    if (!BubbleService.isRunning) {
-                        val bubbleIntent = Intent(this, BubbleService::class.java)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(bubbleIntent)
-                        } else {
-                            startService(bubbleIntent)
-                        }
-                    } else {
-                        sendBroadcast(Intent(BubbleService.ACTION_VERIFY_BUBBLE_STATE).setPackage(this@FocusBlockerService.packageName))
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
         if (isIgnoredPackage(packageName)) {
             lastTrackedPackage = null
             if (BlockOverlayManager.needsDismissal) BlockOverlayManager.hideOverlay(this)
