@@ -31,6 +31,17 @@ internal data class ExamListTypography(
     companion object {
         fun forWidget(config: ExamCountdown, height: Int, width: Int, scale: Float, events: List<ExamEvent>): ExamListTypography {
             val name=(config.listTextSize + if(height>=220) 2 else 0).coerceAtMost(22)
+            if (config.design == "AGENDA" && width >= 260 && scale < 1.5f) {
+                val detail = (config.listTextSize - 2).coerceIn(11, 15)
+                val showProgress = config.showProgress && height >= 220 * scale
+                return ExamListTypography(config.listTextSize, config.listTextSize + 3, detail, 11,
+                    1, if (config.dateStyle == "LONG" || config.showZone || width < 320) 2 else 1,
+                    6, false, config.showTitle, config.showDate || config.showTime,
+                    config.showBadge && events.any { it.badge.isNotBlank() } && height >= 240 * scale,
+                    config.showVenue && events.any { it.venue.isNotBlank() } && height >= 200 * scale,
+                    config.showMessage && events.any { it.message.isNotBlank() } && height >= 260 * scale,
+                    showProgress, showProgress && config.showPercent, true)
+            }
             val progress=config.showProgress && height>=280*scale
             return ExamListTypography(name,name+5,(name-2).coerceAtLeast(11),(name-4).coerceIn(11,14),
                 if(height>=240) 2 else 1,if(config.dateStyle=="LONG" || config.showDate && config.showTime) 2 else 1,

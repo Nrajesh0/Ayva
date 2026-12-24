@@ -29,7 +29,8 @@ class ExamCountdownProvider : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) { ids.forEach { ExamCountdownStore(context).removeWidget(it) }; schedule(context) }
     override fun onDisabled(context: Context) { (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(tick(context)) }
     override fun onRestored(context: Context, oldWidgetIds: IntArray, newWidgetIds: IntArray) {
-        oldWidgetIds.zip(newWidgetIds).forEach { (old, new) -> ExamCountdownStore(context).rebind(old, new) }; updateAll(context)
+        ExamCountdownStore(context).rebindAll(oldWidgetIds.zip(newWidgetIds))
+        updateAll(context)
     }
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
@@ -44,7 +45,11 @@ class ExamCountdownProvider : AppWidgetProvider() {
             val store = ExamCountdownStore(context)
             store.get(id)?.let { value ->
                 val size = ExamWidgetSizes.current(context, manager.getAppWidgetOptions(id))
-                val page = ExamWidgetPresentation.page(value, store.activeExam(id), size.height.toInt(), fontScale = context.resources.configuration.fontScale, width = size.width.toInt())
+                // A launcher may display a different size pair from the orientation estimate.
+                val page = ExamWidgetPresentation.page(value, store.activeExam(id),
+                    intent.getIntExtra("renderHeight", size.height.toInt()).coerceIn(110, 2000),
+                    fontScale = context.resources.configuration.fontScale,
+                    width = intent.getIntExtra("renderWidth", size.width.toInt()).coerceIn(140, 2000))
                 store.setActiveExam(id, page.adjacentId(intent.action == NEXT))
                 update(context, id)
             }
@@ -72,9 +77,11 @@ class ExamCountdownProvider : AppWidgetProvider() {
                 config.exams().flatMap { event ->
                     val midnight = now.atZone(ZoneId.of(event.zone)).toLocalDate().plusDays(1).atStartOfDay(ZoneId.of(event.zone)).toInstant()
                     val target = event.target().toInstant()
-                    val delta = kotlin.math.abs(Duration.between(now, target).seconds)
-                    val hourDelta = if (now.isBefore(target)) (delta % 3600).takeIf { it > 0 } ?: 3600 else 3600 - delta % 3600
-                    listOf(midnight, target, now.plusSeconds(hourDelta))
+                    val hourly = config.format in setOf("HOURS", "SMART") && (now < target || config.countUp)
+                    if (hourly) {
+                        val boundary = Math.floorMod(Duration.between(now, target).seconds, 3600L)
+                        listOf(midnight, target, now.plusSeconds(boundary + 1))
+                    } else listOf(midnight, target)
                 }
             }.filter { it.isAfter(now) }.minOrNull() ?: now.plusSeconds(1800)
             // Non-wakeup, inexact refresh. Countdown visuals never schedule exam notifications.
@@ -113,9 +120,9 @@ class ExamCountdownProvider : AppWidgetProvider() {
                 days <= config.warningDays -> if (light) Color.rgb(130, 83, 10) else Color.rgb(236, 191, 109)
                 else -> base }
         }
-        internal fun background(config: ExamCountdown, c: IntArray, width: Int, height: Int, progress: Int = 0, ringOffset: Float = 0f): Bitmap {
+        internal fun background(config: ExamCountdown, c: IntArray, width: Int, height: Int, progress: Int = 0, ringOffset: Float = 0f, bitmapEdge: Int = 1200): Bitmap {
             val w = width.coerceIn(140,2000)*2f;val h = height.coerceIn(110,2000)*2f
-            val scale=minOf(1f,1200f/maxOf(w,h))
+            val scale=minOf(1f,bitmapEdge.toFloat()/maxOf(w,h))
             val bitmap = Bitmap.createBitmap(kotlin.math.round(w*scale).toInt().coerceAtLeast(1),kotlin.math.round(h*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap);canvas.scale(scale,scale)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -171,13 +178,13 @@ class ExamCountdownProvider : AppWidgetProvider() {
         }
         private fun counterText(value: String, config: ExamCountdown, now: Instant): CharSequence {
             val result=SpannableString(text(value,config.font,config.design!="MINIMAL",if(config.design=="POSTER" && config.font=="SANS") "sans-serif-condensed" else null))
-            if(config.format in setOf("HOURS","WEEKS","MONTHS") && (now.isBefore(config.target().toInstant()) || config.countUp)) {
+            if(config.format in setOf("SMART","HOURS","WEEKS","MONTHS") && (now.isBefore(config.target().toInstant()) || config.countUp)) {
                 Regex("(?<=\\d)(?:mo|[dwh])\\b").findAll(value).forEach { result.setSpan(RelativeSizeSpan(.55f),it.range.first,it.range.last+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             return result
         }
         internal fun render(context: Context, id: Int, value: ExamCountdown?, width: Int, height: Int,
-                            activeId: String = "", now: Instant = Instant.now()): RemoteViews {
+                            activeId: String = "", now: Instant = Instant.now(), bitmapEdge: Int = 1200): RemoteViews {
             val config = value ?: ExamCountdown.newWidget()
             val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
             val page = ExamWidgetPresentation.page(config, activeId, height, now, fontScale, width)
@@ -185,7 +192,8 @@ class ExamCountdownProvider : AppWidgetProvider() {
             val surfaceConfig = if(config.displayMode == "LIST" && !listing) config.copy(displayMode = "SINGLE") else config
             val adaptiveDesign = if (config.design in setOf("ORBITAL", "COLORBLOCK", "BENTO", "LAYERS") && (width < 260 || height < 150 || fontScale >= 1.5f))
                 if (config.design == "LAYERS") "FROST" else "CLASSIC" else config.design
-            val layout = when (adaptiveDesign) {
+            val study = config.design in ExamCountdown.STUDY_DESIGNS && width >= 260 && fontScale < 1.5f
+            val layout = if (study) R.layout.widget_exam_study else when (adaptiveDesign) {
                 "HERO" -> R.layout.widget_exam_hero; "TICKET" -> R.layout.widget_exam_ticket
                 "MINIMAL" -> R.layout.widget_exam_minimal; "TIMELINE" -> R.layout.widget_exam_timeline
                 "DASHBOARD" -> R.layout.widget_exam_dashboard
@@ -205,12 +213,22 @@ class ExamCountdownProvider : AppWidgetProvider() {
             val toolbar = height >= 150 && (config.showEdit || if (listing) config.widgetName.isNotBlank() else config.showBadge && shown.badge.isNotBlank())
             val headerSpace = if (!toolbar) 0 else if (config.showEdit) 36 else (18 * fontScale).toInt()
             val canPage = config.displayMode in setOf("LIST", "PAGED") && page.canPage
-            val dateVisible = value != null && height >= 150 * fontScale && (config.showDate || config.showTime)
-            val messageVisible = value != null && config.showMessage && height >= (170 + headerSpace) * fontScale && shown.subtitle.isNotBlank()
-            val venueVisible = value != null && config.showVenue && height >= (190 + headerSpace) * fontScale && shown.venue.isNotBlank()
-            val progressVisible = value != null && config.showProgress && height >= (140 + headerSpace) * fontScale
+            val innerHeight = height - padding * 2 - headerSpace - if (canPage) 36 else 0
+            val stackedStudy = !study && config.design in ExamCountdown.STUDY_DESIGNS
+            val dateVisible = value != null && (when {
+                study -> innerHeight >= 64 * fontScale
+                stackedStudy -> innerHeight >= 98 * fontScale
+                else -> height >= 150 * fontScale
+            }) &&
+                (config.showDate || config.showTime)
+            val messageVisible = value != null && config.showMessage && shown.subtitle.isNotBlank() &&
+                (if (study) innerHeight >= (if (config.showProgress) 205 else 158) * fontScale
+                else height >= (170 + headerSpace) * fontScale)
+            val venueVisible = value != null && config.showVenue && shown.venue.isNotBlank() &&
+                (if (study) innerHeight >= (if (config.showProgress) 150 else 102) * fontScale else height >= (190 + headerSpace) * fontScale)
+            val progressVisible = value != null && config.showProgress && (if (study) innerHeight >= 100 * fontScale else height >= (140 + headerSpace) * fontScale)
             val barVisible = progressVisible && adaptiveDesign != "ORBITAL"
-            val percentVisible = progressVisible && config.showPercent && height >= 240 * fontScale
+            val percentVisible = progressVisible && config.showPercent && (if (study) innerHeight >= 124 * fontScale else height >= 240 * fontScale)
             visible(R.id.exam_primary, !listing); visible(R.id.exam_list, listing)
             visible(R.id.exam_toolbar, toolbar)
             views.setTextViewText(R.id.exam_badge, text(if (listing) config.widgetName else shown.badge, config.font, true))
@@ -218,7 +236,6 @@ class ExamCountdownProvider : AppWidgetProvider() {
             visible(R.id.exam_edit, config.showEdit); views.setTextColor(R.id.exam_edit, c[1])
             views.setTextViewText(R.id.exam_name, text(if (value == null) "Set up exam countdown" else shown.name, config.font, true))
             views.setTextViewText(R.id.exam_number, text(if (value == null) "Tap to configure" else shown.headline(now), config.font, true))
-            val innerHeight = height - padding * 2 - headerSpace - if (canPage) 36 else 0
             val titleSize = minOf(config.titleSize, (innerHeight / (4 * fontScale)).toInt().coerceAtLeast(10))
             val family = when(config.font) { "SERIF" -> "serif"; "MONO" -> "monospace"; else -> "sans-serif" }
             fun textHeight(value: String, size: Int, lines: Int, widthDp: Float, bold: Boolean = false, countdown: Boolean = false): Float {
@@ -232,32 +249,45 @@ class ExamCountdownProvider : AppWidgetProvider() {
             val detailSize = (config.titleSize - 2).coerceIn(11, 16)
             val outside = (if (messageVisible) textHeight(shown.subtitle, 12, 2, contentWidth) + 4 else 0f) +
                 (if (barVisible) 14 else 0) + (if (percentVisible) textHeight("100% of preparation window elapsed", 11, 2, contentWidth) else 0f)
-            views.setImageViewBitmap(R.id.exam_background, background(surfaceConfig.copy(design = adaptiveDesign), c, width, height, progress, (headerSpace - outside) / 2f))
+            views.setImageViewBitmap(R.id.exam_background, background(surfaceConfig.copy(design = adaptiveDesign), c, width, height, progress, (headerSpace - outside) / 2f, bitmapEdge))
             val counter = if (value == null) "Tap to configure" to "" else ExamWidgetPresentation.counter(shown, now)
-            val unitVisible = counter.second.isNotBlank() && height >= 150 * fontScale
+            val unitVisible = counter.second.isNotBlank() && (if (study) innerHeight >= 72 * fontScale else height >= 150 * fontScale)
             views.setTextViewText(R.id.exam_unit, text(counter.second, config.font))
             visible(R.id.exam_unit, unitVisible)
             val unitHeight = if (unitVisible) textHeight(counter.second, 11, 1, contentWidth) + 8 else 0f
             val labels = (if (config.showTitle || value == null) textHeight(shown.name, titleSize, 1, contentWidth, true) + 6 else 0f) +
                 (if (dateVisible) textHeight(dateText, detailSize, 2, contentWidth) + 4 else 0f) +
                 (if (venueVisible) textHeight(shown.venue, 12, 2, contentWidth) else 0f)
-            val columns = adaptiveDesign in setOf("TICKET", "ORBITAL", "COLORBLOCK", "BENTO", "LAYERS")
+            val columns = study || adaptiveDesign in setOf("TICKET", "ORBITAL", "COLORBLOCK", "BENTO", "LAYERS")
             val counterSpace = minOf((innerHeight - outside - unitHeight - if (columns) 0f else labels),
                 if (adaptiveDesign == "ORBITAL") minOf(width * .39f, height * .68f) - unitHeight - 16 else Float.MAX_VALUE).coerceAtLeast(24f)
             val fullHeadline = if (value == null) "Tap to configure" else shown.headline(now)
             val headline = if (unitVisible) counter.first else if (width < 240) fullHeadline.replace(Regex("(\\d+) days?"), "$1d") else fullHeadline
             views.setTextViewText(R.id.exam_number, counterText(headline,shown,now))
             views.setContentDescription(R.id.exam_number, fullHeadline + if (adaptiveDesign == "ORBITAL" && config.showProgress && !listing) ", $progress% of preparation window ${if (config.remainingProgress) "remaining" else "elapsed"}" else "")
-            val counterWidth = if (adaptiveDesign == "ORBITAL") minOf(contentWidth * .45f, width * .39f - 16) else contentWidth * if (columns) .45f else 1f
+            val counterWidth = if (adaptiveDesign == "ORBITAL") minOf(contentWidth * .45f, width * .39f - 16) else contentWidth * if (study) .4f else if (columns) .45f else 1f
             val numberLines = if (textHeight(headline, 12, 2, counterWidth, true, true) > counterSpace) 1 else 2
             var size = minOf(config.textSize, if (width < 200 || height < 150) 28 else if (adaptiveDesign == "TICKET") 34 else 96)
-            if (!listing) while (size > 12 && textHeight(headline, size, numberLines, counterWidth, true, true) > counterSpace) size--
+            if (!listing) {
+                while (size > 12 && textHeight(headline, size, numberLines, counterWidth, true, true) > counterSpace) size--
+                // StaticLayout with maxLines can report a fitting height for clipped text.
+                if (study && headline.length > 3) {
+                    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(family, Typeface.BOLD) }
+                    while (size > 12) {
+                        paint.textSize = size * context.resources.displayMetrics.scaledDensity
+                        if (paint.measureText(headline) <= counterWidth * density) break
+                        size--
+                    }
+                }
+            }
             views.setInt(R.id.exam_number, "setMaxLines", numberLines)
-            views.setInt(R.id.exam_name, "setMaxLines", 1)
+            views.setInt(R.id.exam_name, "setMaxLines", if (study && innerHeight >= 170 * fontScale) 2 else 1)
+            if (study) views.setInt(R.id.exam_venue, "setMaxLines", 1)
+            if (study && innerHeight < 90 * fontScale) views.setInt(R.id.exam_date, "setMaxLines", 1)
             views.setTextViewTextSize(R.id.exam_number, android.util.TypedValue.COMPLEX_UNIT_SP, size.toFloat())
             views.setTextViewTextSize(R.id.exam_name, android.util.TypedValue.COMPLEX_UNIT_SP, titleSize.toFloat())
             views.setTextViewTextSize(R.id.exam_date, android.util.TypedValue.COMPLEX_UNIT_SP, detailSize.toFloat())
-            views.setTextViewText(R.id.exam_date, text(ExamWidgetPresentation.date(shown, android.text.format.DateFormat.is24HourFormat(context)), config.font))
+            views.setTextViewText(R.id.exam_date, text(dateText, config.font))
             views.setTextViewText(R.id.exam_subtitle, text(shown.subtitle, config.font))
             views.setTextViewText(R.id.exam_venue, text(shown.venue, config.font))
             views.setTextViewText(R.id.exam_percent, text("$progress% ${if (config.remainingProgress) "remaining" else "of preparation window elapsed"}", config.font))
@@ -273,7 +303,7 @@ class ExamCountdownProvider : AppWidgetProvider() {
             }
             val gravity = when (config.align) { "CENTER" -> Gravity.CENTER; "END" -> Gravity.END; else -> Gravity.START }
             listOf(R.id.exam_name, R.id.exam_number, R.id.exam_unit, R.id.exam_date, R.id.exam_subtitle, R.id.exam_venue, R.id.exam_percent).forEach { views.setInt(it, "setGravity", gravity) }
-            if (adaptiveDesign == "ORBITAL" && !listing) listOf(R.id.exam_number, R.id.exam_unit).forEach { views.setInt(it, "setGravity", Gravity.CENTER) }
+            if ((study || adaptiveDesign == "ORBITAL") && !listing) listOf(R.id.exam_number, R.id.exam_unit).forEach { views.setInt(it, "setGravity", Gravity.CENTER) }
             visible(R.id.exam_name, config.showTitle || value == null)
             visible(R.id.exam_date, dateVisible)
             visible(R.id.exam_subtitle, messageVisible)
@@ -287,6 +317,7 @@ class ExamCountdownProvider : AppWidgetProvider() {
                 val metrics = ExamListTypography.forWidget(config,height,width,fontScale,page.all).fit(rowBudget,fontScale)
                 page.entries.forEach { event ->
                     val rowLayout = if(metrics.compact) R.layout.widget_exam_list_compact else when(config.design) {
+                        "AGENDA" -> R.layout.widget_exam_timetable
                         "HERO" -> R.layout.widget_exam_list_hero; "TICKET" -> R.layout.widget_exam_list_ticket
                         "MINIMAL" -> R.layout.widget_exam_list_minimal; "TIMELINE" -> R.layout.widget_exam_list_timeline
                         "DASHBOARD", "BENTO", "LAYERS" -> R.layout.widget_exam_list_dashboard; else -> R.layout.widget_exam_list_row
@@ -307,7 +338,14 @@ class ExamCountdownProvider : AppWidgetProvider() {
                     rowText(R.id.exam_number,if(metrics.caption) count.first else rowConfig.headline(now),metrics.count,if(config.design == "MINIMAL" && !config.urgency) c[1] else color,true)
                     row.setTextViewText(R.id.exam_number,counterText(if(metrics.caption) count.first else rowConfig.headline(now),rowConfig,now))
                     rowText(R.id.exam_unit,count.second,metrics.unit,secondary);rowVisible(R.id.exam_unit,metrics.caption && count.second.isNotBlank())
-                    val countWidth = if(metrics.compact) contentWidth else contentWidth*.45f
+                    val countWidth = when {
+                        metrics.compact -> contentWidth
+                        rowLayout == R.layout.widget_exam_timetable -> {
+                            row.setInt(R.id.exam_rail, "setBackgroundColor", color)
+                            (contentWidth - 13) / 3f
+                        }
+                        else -> contentWidth * .45f
+                    }
                     row.setInt(R.id.exam_number,"setMaxWidth",(countWidth*density).toInt());row.setInt(R.id.exam_unit,"setMaxWidth",(countWidth*density).toInt())
                     rowText(R.id.exam_date,ExamWidgetPresentation.date(rowConfig,android.text.format.DateFormat.is24HourFormat(context)),metrics.detail,secondary)
                     row.setInt(R.id.exam_date,"setMaxLines",metrics.dateLines);rowVisible(R.id.exam_date,metrics.date)
@@ -317,7 +355,10 @@ class ExamCountdownProvider : AppWidgetProvider() {
                     rowText(R.id.exam_percent,"$rowProgress% ${if(config.remainingProgress) "remaining" else "elapsed"}",metrics.unit,secondary)
                     rowVisible(R.id.exam_percent,metrics.percent);rowVisible(R.id.exam_progress,metrics.progress)
                     setProgress(row,rowProgress,color)
-                    row.setContentDescription(R.id.exam_row,"${event.name}, ${rowConfig.headline(now)}, ${ExamWidgetPresentation.date(rowConfig,true)}")
+                    val detail = ExamWidgetPresentation.date(rowConfig, android.text.format.DateFormat.is24HourFormat(context))
+                    row.setContentDescription(R.id.exam_row, listOfNotNull(event.name.takeIf { config.showTitle },
+                        rowConfig.headline(now), detail, event.venue.takeIf { config.showVenue },
+                        event.message.takeIf { config.showMessage }).filter(String::isNotBlank).joinToString(", "))
                     views.addView(R.id.exam_list,row)
                 }
             }
@@ -328,16 +369,23 @@ class ExamCountdownProvider : AppWidgetProvider() {
             listOf(R.id.exam_previous,R.id.exam_next).forEach { views.setTextViewTextSize(it,android.util.TypedValue.COMPLEX_UNIT_DIP,24f) }
             listOf(R.id.exam_previous, R.id.exam_next, R.id.exam_page).forEach { views.setTextColor(it, c[1]) }
             fun navigation(action: String) = PendingIntent.getBroadcast(context, id, Intent(context, ExamCountdownProvider::class.java)
-                .setAction(action).setData(android.net.Uri.parse("ayva://exam-widget/$id/$action"))
+                .setAction(action).setData(android.net.Uri.parse("ayva://exam-widget/$id/$action/${width}x$height"))
+                .putExtra("renderWidth", width).putExtra("renderHeight", height)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             views.setOnClickPendingIntent(R.id.exam_previous, navigation(PREVIOUS)); views.setOnClickPendingIntent(R.id.exam_next, navigation(NEXT))
             val edit = PendingIntent.getActivity(context, id, Intent(context, ExamCountdownConfigureActivity::class.java)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).setData(android.net.Uri.parse("ayva://exam-widget/$id")), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             views.setOnClickPendingIntent(R.id.exam_edit, edit)
-            if (config.tapAction == "EDIT" || value == null) views.setOnClickPendingIntent(R.id.exam_root, edit)
-            if (config.tapAction == "WIDGETS") views.setOnClickPendingIntent(R.id.exam_root, PendingIntent.getActivity(context, id,
-                Intent(context, com.focusbyrj.app.MainActivity::class.java).setAction("open-exam-$id").putExtra("navigate_to", "settings_widgets"),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            val action = when (config.tapAction) {
+                "NEXT_PAGE" -> if (canPage) navigation(NEXT) else edit
+                "NONE" -> null
+                "WIDGETS" -> PendingIntent.getActivity(context, id,
+                    Intent(context, com.focusbyrj.app.MainActivity::class.java).setAction("open-exam-$id").putExtra("navigate_to", "settings_widgets"),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                else -> edit
+            }
+            // Hosts reapply to existing views. Always clear an earlier action when switching to None.
+            views.setOnClickPendingIntent(R.id.exam_root, action)
             return views
         }
         private fun setProgress(views: RemoteViews, progress: Int, color: Int) {
@@ -351,10 +399,18 @@ class ExamCountdownProvider : AppWidgetProvider() {
             val store=ExamCountdownStore(context)
             val value=store.get(id);val active=store.activeExam(id);val now=Instant.now()
             val sizes=ExamWidgetSizes.provided(options)
+            // All size variants share one launcher bitmap budget.
+            val edge = (1200 / kotlin.math.sqrt(sizes.size.coerceAtLeast(1).toDouble())).toInt()
             val rendered=if(sizes.isNotEmpty()) RemoteViews(sizes.associateWith { size ->
-                render(context,id,value,size.width.toInt().coerceIn(140,2000),size.height.toInt().coerceIn(110,2000),active,now)
+                render(context,id,value,size.width.toInt().coerceIn(140,2000),size.height.toInt().coerceIn(110,2000),active,now,edge)
             }) else ExamWidgetSizes.current(context,options).let { size -> render(context,id,value,size.width.toInt(),size.height.toInt(),active,now) }
-            manager.updateAppWidget(id,rendered)
+            try {
+                manager.updateAppWidget(id, rendered)
+            } catch (failure: IllegalArgumentException) {
+                // Some launchers impose a lower per-widget bitmap limit.
+                val size = ExamWidgetSizes.current(context, options)
+                manager.updateAppWidget(id, render(context, id, value, size.width.toInt(), size.height.toInt(), active, now, 360))
+            }
         }
     }
 }

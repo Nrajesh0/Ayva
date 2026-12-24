@@ -17,6 +17,28 @@ internal object ExamWidgetSurfaces {
             paint.shader = null
         }
         when (config.design) {
+            "PASS" -> {
+                fill(colors[2], alpha)
+                canvas.drawRect(0f, 0f, 9f, h, paint)
+                if (config.displayMode != "LIST" && w >= 520f) {
+                    fill(colors[2], alpha / 9)
+                    canvas.drawRect(w * .59f, 0f, w, h, paint)
+                    fill(colors[2], alpha / 2)
+                    var y = 16f
+                    while (y < h) {
+                        canvas.drawRect(w * .59f, y, w * .59f + 2, y + 7, paint)
+                        y += 15
+                    }
+                }
+            }
+            "PACE" -> {
+                glow(w * .88f, h * .12f, w * .65f, colors[2], alpha / 5)
+                fill(colors[2], alpha / 2)
+                for (i in 1..19) {
+                    val x = w * i / 20f
+                    canvas.drawRect(x, h - if (i % 5 == 0) 14f else 7f, x + 2f, h, paint)
+                }
+            }
             "AURORA" -> {
                 glow(w*.9f, h*.05f, w*.85f, colors[2], alpha*50/100)
                 glow(w*.05f,h*1.2f,w*.65f,ColorUtils.blendARGB(colors[2],Color.rgb(76,223,212),.65f),alpha*40/100)

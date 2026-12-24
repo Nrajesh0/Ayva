@@ -92,11 +92,11 @@ internal fun ExamCountdownConfigScreen(
     var previewMode by rememberSaveable { mutableStateOf(if(widgetSize!=null) "Actual" else "Wide") }
     var previewActive by rememberSaveable { mutableStateOf(initialActive) }
     var lightWallpaper by rememberSaveable { mutableStateOf(false) }
-    val previewSize = when(previewMode) { "Actual" -> widgetSize ?: (340 to 180); "Square" -> 280 to 280; "Tall" -> 280 to 360; else -> 340 to 180 }
+    val previewSize = when(previewMode) { "Actual" -> widgetSize ?: (340 to 180); "Small" -> 180 to 140; "Square" -> 280 to 280; "Tall" -> 280 to 360; else -> 340 to 180 }
     var selectedId by rememberSaveable { mutableStateOf("primary") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val zones = remember { listOf(ZoneId.systemDefault().id, "Asia/Kolkata", "UTC", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Paris", "America/New_York", "America/Los_Angeles", "Australia/Sydney").distinct() }
-    var customZone by rememberSaveable { mutableStateOf(initialConfig.zone !in zones) }
+    var customZone by rememberSaveable(selectedId) { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var replacing by remember { mutableStateOf<ExamCountdown?>(null) }
@@ -130,7 +130,7 @@ internal fun ExamCountdownConfigScreen(
                     }
                     TextButton(enabled = draft.exams().size < 8, onClick = {
                         val id = UUID.randomUUID().toString()
-                        val date = runCatching { LocalDate.parse(exam.date).plusDays(7).toString() }.getOrDefault(LocalDate.now().plusDays(30).toString())
+                        val date = runCatching { maxOf(LocalDate.now(), LocalDate.parse(exam.date)).plusDays(7).toString() }.getOrDefault(LocalDate.now().plusDays(30).toString())
                         change(draft.copy(extraExams = draft.extraExams + ExamEvent(id, "Exam ${draft.exams().size + 1}", "", date, "09:00", exam.zone, minOf(LocalDate.now(), LocalDate.parse(date)).toString()),
                             displayMode = if (draft.displayMode == "SINGLE") "LIST" else draft.displayMode))
                         selectedId = id; editing = true
@@ -145,7 +145,11 @@ internal fun ExamCountdownConfigScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(item.name.ifBlank { "Untitled exam" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(runCatching { LocalDate.parse(item.date).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(item.date),
+                                Text(runCatching {
+                                    val details = draft.withEvent(item).copy(showDate = true, showTime = true, dateStyle = "SHORT")
+                                    val time = ExamWidgetPresentation.date(details, android.text.format.DateFormat.is24HourFormat(context))
+                                    listOfNotNull(time, item.venue.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                }.getOrDefault("Check time zone"),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text("Edit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -153,10 +157,13 @@ internal fun ExamCountdownConfigScreen(
                     }
                 }
                 if (draft.exams().size > 1) ExamGroup("How it appears") {
-                    WidgetChoiceRow("Show", draft.displayMode, ExamCountdown.DISPLAY_MODES, label, { change(draft.copy(displayMode = it)) })
-                    if (draft.displayMode != "SINGLE") {
+                    WidgetChoiceRow("Show", draft.displayMode, ExamCountdown.DISPLAY_MODES, label, { mode ->
+                        val tap = if (mode in listOf("SINGLE", "NEXT") && draft.tapAction == "NEXT_PAGE") "EDIT" else draft.tapAction
+                        change(draft.copy(displayMode = mode, tapAction = tap))
+                    })
+                    if (draft.displayMode in setOf("PAGED", "LIST")) {
                         WidgetChoiceRow("Order", draft.sortOrder, listOf("CUSTOM", "DATE"), { if (it == "CUSTOM") "Your order" else "Soonest first" }, { change(draft.copy(sortOrder = it)) })
-                        if (draft.displayMode in listOf("LIST", "PAGED")) WidgetToggleRow("Hide finished exams", draft.hidePastExams) { change(draft.copy(hidePastExams = it)) }
+                        WidgetToggleRow("Hide finished exams", draft.hidePastExams) { change(draft.copy(hidePastExams = it)) }
                     }
                 }
                 ExamMore("Saved layouts") {
@@ -176,6 +183,10 @@ internal fun ExamCountdownConfigScreen(
                     if (!draft.transparent) WidgetSliderRow("Background opacity", draft.opacity, "%", 20..100) { change(draft.copy(opacity = it)) }
                 }
                 ExamMore("Fine-tune appearance") {
+                    TextButton(onClick = {
+                        change(draft.copy(palette = "THEME", transparent = false, opacity = 100, border = false,
+                            decoration = "NONE", radius = 24, background = "#101615", foreground = "#E8F4EE", accent = "#8DC6B1"))
+                    }) { Text("Reset colors and background") }
                     WidgetChoiceRow("All colors", draft.palette, ExamCountdown.PALETTES, label, { change(draft.copy(palette = it)) })
                     if (draft.palette == "CUSTOM") {
                         OutlinedTextField(draft.background, { change(draft.copy(background = it)) }, label = { Text("Background · #RRGGBB") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -204,14 +215,15 @@ internal fun ExamCountdownConfigScreen(
                 }
                 ExamMore("Widget interactions") {
                     WidgetToggleRow("Edit shortcut", draft.showEdit) { change(draft.copy(showEdit = it)) }
-                    WidgetChoiceRow("On tap", draft.tapAction, listOf("EDIT", "WIDGETS", "NONE"), label, { change(draft.copy(tapAction = it)) })
+                    WidgetChoiceRow("On tap", draft.tapAction, if (draft.displayMode in listOf("LIST", "PAGED") && draft.extraExams.isNotEmpty())
+                        listOf("EDIT", "NEXT_PAGE", "WIDGETS", "NONE") else listOf("EDIT", "WIDGETS", "NONE"), label, { change(draft.copy(tapAction = it)) })
                     WidgetToggleRow("Deadline colors", draft.urgency) { change(draft.copy(urgency = it)) }
                     if (draft.urgency) {
                         WidgetSliderRow("Urgent within", draft.urgentDays, " days", 0..90) { change(draft.copy(urgentDays = it, warningDays = maxOf(it, draft.warningDays))) }
                         WidgetSliderRow("Warning within", draft.warningDays, " days", draft.urgentDays..365) { change(draft.copy(warningDays = it)) }
                     }
                 }
-                Text("Resizes to fit your home screen. Refreshes quietly; exam reminders are managed separately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Small widgets prioritize the countdown. Resize for more details. Set exam reminders separately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -219,8 +231,12 @@ internal fun ExamCountdownConfigScreen(
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Exam details", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { editing = false }) { Text("Done") }
+                TextButton(onClick = {
+                    val issue = runCatching { exam.copy(zone = exam.zone.trim()).validate() }.exceptionOrNull()
+                    if (issue == null) editing = false else error = issue.message ?: "Check exam details."
+                }) { Text("Done") }
             }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedTextField(exam.name, { edit(exam.copy(name = it.take(100))) }, label = { Text("Exam name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             WidgetEditorRow("Date", exam.date, onClick = { pickDate(false) })
             WidgetEditorRow("Time", exam.time, onClick = {
@@ -228,8 +244,8 @@ internal fun ExamCountdownConfigScreen(
                 TimePickerDialog(context, { _, hour, minute -> edit(exam.copy(time = LocalTime.of(hour, minute).toString())) }, time.hour, time.minute,
                     android.text.format.DateFormat.is24HourFormat(context)).show()
             })
+            OutlinedTextField(exam.venue, { edit(exam.copy(venue = it.take(200))) }, label = { Text("Venue") }, modifier = Modifier.fillMaxWidth())
             ExamMore("More exam details") {
-                OutlinedTextField(exam.venue, { edit(exam.copy(venue = it.take(200))) }, label = { Text("Venue") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(exam.badge, { edit(exam.copy(badge = it.take(40))) }, label = { Text("Label · e.g. Prelims") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(exam.message, { edit(exam.copy(message = it.take(200))) }, label = { Text("Personal message") }, modifier = Modifier.fillMaxWidth())
                 WidgetEditorRow("Preparation starts", exam.startDate, onClick = { pickDate(true) })

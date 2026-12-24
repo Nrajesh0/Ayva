@@ -41,6 +41,10 @@ internal object ExamWidgetPresentation {
         })
         if (config.showTime) add(LocalTime.parse(config.time).format(DateTimeFormatter.ofPattern(
             if (config.clockStyle == "24" || config.clockStyle == "SYSTEM" && is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())))
+        if (config.showTime && config.showZone) {
+            val offset = config.target().offset
+            add(if (offset == ZoneOffset.UTC) "UTC" else "UTC$offset")
+        }
     }.joinToString(" · ")
     fun progress(config: ExamCountdown, now: Instant = Instant.now()) = config.progress(now).let { if (config.remainingProgress) 100 - it else it }
     /** Separate the value from its unit so the widget has one clear focal point. */
@@ -55,6 +59,11 @@ internal object ExamWidgetPresentation {
         return if (days != null) days.groupValues[1] to "${days.groupValues[2]} $suffix" else prefix to suffix
     }
     fun label(value: String) = when (value) {
+        "PASS" -> "Exam pass"
+        "AGENDA" -> "Timetable"
+        "PACE" -> "Study window"
+        "SMART" -> "Days, then hours"
+        "NEXT_PAGE" -> "Next page"
         "SINGLE" -> "Primary exam"; "NEXT" -> "Next upcoming exam"; "LIST" -> "Exam list"; "PAGED" -> "One exam per page"
         "HERO" -> "Focus"; "CLASSIC" -> "Balance"; "TICKET" -> "Split"; "TIMELINE" -> "Timeline"
         "DASHBOARD" -> "Planner"; "MINIMAL" -> "Quiet"; "THEME" -> "Follow app"

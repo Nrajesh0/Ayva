@@ -94,7 +94,11 @@ internal fun ExamMore(title: String, content: @Composable ColumnScope.() -> Unit
 internal fun ExamDesignPicker(value: ExamCountdown, onChange: (ExamCountdown) -> Unit, width: Int = 340, height: Int = 180, active: String = "", light: Boolean = false) {
     var category by rememberSaveable { mutableStateOf(ExamCountdown.designCategory(value.design)) }
     LaunchedEffect(value.design) { category = ExamCountdown.designCategory(value.design) }
-    val choices = (if (category == "Glass") ExamCountdown.GLASS_DESIGNS else ExamCountdown.BOLD_DESIGNS)
+    val choices = when (category) {
+        "Study" -> ExamCountdown.STUDY_DESIGNS
+        "Glass" -> ExamCountdown.GLASS_DESIGNS
+        else -> ExamCountdown.BOLD_DESIGNS
+    }
         .map { it to ExamWidgetPresentation.label(it) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Choose a layout", style = MaterialTheme.typography.titleSmall)
@@ -103,9 +107,13 @@ internal fun ExamDesignPicker(value: ExamCountdown, onChange: (ExamCountdown) ->
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Bold", "Glass").forEach { title ->
+            listOf("Study", "Bold", "Glass").forEach { title ->
                 FilterChip(category == title, onClick = { category = title }, label = { Text(title) }, modifier = Modifier.weight(1f))
             }
+        }
+        if (category == "Study") {
+            Text("Exam pass shows time and venue. Timetable lists upcoming exams in date order. Study window tracks preparation time remaining.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         choices.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

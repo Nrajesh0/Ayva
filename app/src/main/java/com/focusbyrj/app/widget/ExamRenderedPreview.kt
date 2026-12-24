@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -67,10 +69,20 @@ internal fun CountdownEditorPreview(draft:ExamCountdown,width:Int,height:Int,mod
     selectMode:(String)->Unit,active:String,selectActive:(String)->Unit,light:Boolean,selectLight:(Boolean)->Unit) {
     val context=LocalContext.current
     val safe=draft.safePreview()
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-        Text("Live preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            (if(actual) listOf("Actual","Wide","Square","Tall") else listOf("Wide","Square","Tall")).forEach { title ->
+    var now by remember { mutableStateOf(java.time.Instant.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            now = java.time.Instant.now()
+        }
+    }
+    val page = ExamWidgetPresentation.page(safe, active, height, now, LocalConfiguration.current.fontScale, width)
+    val pages = safe.displayMode in listOf("LIST", "PAGED") && page.canPage
+    Column {
+        Text("Live preview · ${width} × ${height} dp" + if (pages) " · ${page.label}" else "",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (if(actual) listOf("Actual","Wide","Small","Square","Tall") else listOf("Wide","Small","Square","Tall")).forEach { title ->
                 FilterChip(mode==title,onClick={selectMode(title)},label={Text(title,style=MaterialTheme.typography.labelSmall)})
             }
         }
@@ -83,19 +95,21 @@ internal fun CountdownEditorPreview(draft:ExamCountdown,width:Int,height:Int,mod
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-        val scale=minOf(1f,maxWidth.value/width)
+        val scale=minOf(1f,maxWidth.value/width,360f/height)
         AndroidView(factory={FrameLayout(it)},modifier=Modifier.width((width*scale).dp).height((height*scale).dp).testTag("exam_preview"),update={host ->
             host.removeAllViews()
             host.background=if(draft.design in ExamCountdown.GLASS_DESIGNS) ExamPreviewWallpaper(light) else null
             runCatching {
-                val view=ExamCountdownProvider.render(context,-99,safe,width,height,active).apply(context,host)
+                val view=ExamCountdownProvider.render(context,-99,safe,width,height,active,now).apply(context,host)
                 val density=context.resources.displayMetrics.density
                 view.pivotX=0f;view.pivotY=0f;view.scaleX=scale;view.scaleY=scale
                 host.addView(view,FrameLayout.LayoutParams((width*density).roundToInt(),(height*density).roundToInt()))
-                val page=ExamWidgetPresentation.page(safe,active,height,fontScale=context.resources.configuration.fontScale,width=width)
                 view.findViewById<View>(R.id.exam_next)?.setOnClickListener{selectActive(page.adjacentId(true))}
                 view.findViewById<View>(R.id.exam_previous)?.setOnClickListener{selectActive(page.adjacentId(false))}
-                view.findViewById<View>(R.id.exam_root)?.setOnClickListener(null)
+                view.findViewById<View>(R.id.exam_root)?.apply {
+                    setOnClickListener(null)
+                    if (safe.tapAction == "NEXT_PAGE" && pages) setOnClickListener { selectActive(page.adjacentId(true)) }
+                }
                 view.findViewById<View>(R.id.exam_edit)?.setOnClickListener(null)
             }.onFailure{host.addView(android.widget.TextView(context).apply{text="Complete the exam details to preview."})}
         })

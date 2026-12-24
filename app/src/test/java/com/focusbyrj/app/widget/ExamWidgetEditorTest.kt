@@ -38,6 +38,18 @@ class ExamWidgetEditorTest {
         app.getSharedPreferences("exam_widget_bindings",0).edit().clear().commit()
         android.provider.Settings.Global.putFloat(app.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,0f)
     }
+    @Test fun studyDesignsApplyToExistingSchedules() {
+        var saved: ExamCountdown? = null
+        val source = initial()
+        compose.setContent { FocusByRjTheme { ExamCountdownConfigScreen(source, emptyList(), { saved = it }, {}) } }
+        compose.onNodeWithText("Design").performClick()
+        compose.onNodeWithText("Study").performScrollTo().performClick()
+        compose.onNodeWithText("Timetable").performScrollTo().performClick()
+        compose.onNodeWithText("Small").performScrollTo().performClick()
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(source.withDesign("AGENDA"), saved)
+    }
+
     @Test fun addsMultipleExamsAndPreservesTheWholeDraftAcrossRotation() {
         var saved:ExamCountdown?=null
         val restoration=StateRestorationTester(compose)

@@ -40,7 +40,7 @@ data class ExamCountdown(
         require(design in DESIGNS && displayMode in DISPLAY_MODES && sortOrder in setOf("CUSTOM", "DATE"))
         require(font in setOf("SANS", "SERIF", "MONO") && titleSize in 12..22 && listTextSize in 11..20 && padding in 8..28 && maxRows in 1..6)
         require(dateStyle in setOf("ISO", "SHORT", "LONG") && clockStyle in setOf("SYSTEM", "12", "24"))
-        require(decoration in setOf("NONE", "GRADIENT", "ORBIT", "STRIPES") && tapAction in setOf("EDIT", "WIDGETS", "NONE"))
+        require(decoration in setOf("NONE", "GRADIENT", "ORBIT", "STRIPES") && tapAction in setOf("EDIT", "WIDGETS", "NEXT_PAGE", "NONE"))
         require(urgentDays in 0..90 && warningDays in urgentDays..365) { "The warning threshold must be at least the urgent threshold." }
         require(extraExams.size <= 7 && venue.length <= 200 && badge.length <= 40 && widgetName.length <= 60)
         require(extraExams.map { it.id }.distinct().size == extraExams.size && extraExams.none { it.id == "primary" })
@@ -51,10 +51,19 @@ data class ExamCountdown(
     }
     fun headline(now: Instant = Instant.now()): String {
         val target = target(); val current = now.atZone(target.zone)
-        if (!now.isBefore(target.toInstant()) && !countUp) return endedText
+        if (!now.isBefore(target.toInstant()) && !countUp) return endedText.ifBlank { "Exam started" }
         val elapsed = !now.isBefore(target.toInstant())
         val days = kotlin.math.abs(ChronoUnit.DAYS.between(current.toLocalDate(), target.toLocalDate()))
         val suffix = if (elapsed) "since" else "left"
+        if (format == "SMART" || format == "HOURS") {
+            val span = Duration.between(now, target.toInstant()).abs()
+            val whole = span.toHours()
+            val hours = if (elapsed || span == Duration.ofHours(whole)) whole else whole + 1
+            if (span < Duration.ofHours(1)) return "Under 1h $suffix"
+            if (format == "HOURS" || span < Duration.ofDays(1)) {
+                return if (hours < 24) "${hours}h $suffix" else "${hours / 24}d ${hours % 24}h $suffix"
+            }
+        }
         return when (format) {
             "WEEKS" -> "${days / 7}w ${days % 7}d $suffix"
             "MONTHS" -> {
@@ -71,7 +80,6 @@ data class ExamCountdown(
                 val workdays = weeks * 5 + (1..remainder).count { a.plusDays(it).dayOfWeek.value <= 5 }
                 "$workdays weekdays $suffix"
             }
-            "HOURS" -> { val hours = kotlin.math.abs(Duration.between(now, target.toInstant()).toHours()); "${hours / 24}d ${hours % 24}h $suffix" }
             else -> if (days == 0L && !elapsed) "Today" else "$days ${if (days == 1L) "day" else "days"} $suffix"
         }
     }
@@ -99,6 +107,15 @@ data class ExamCountdown(
         titleSize = 16, listTextSize = 16, padding = 20, radius = 24, align = if (value == "HERO") "CENTER" else "START",
         decoration = "NONE", border = false, showProgress = showProgress || value in setOf("TIMELINE", "ORBITAL")).let {
             when (value) {
+                "PASS" -> it.copy(displayMode = if (displayMode == "LIST") "PAGED" else displayMode,
+                    palette = "LIGHT", padding = 14, radius = 18, textSize = 44,
+                    showDate = true, showTime = true, showVenue = true, showTitle = true, format = "SMART")
+                "AGENDA" -> it.copy(palette = "OCEAN", padding = 10, radius = 18, listTextSize = 14,
+                    displayMode = "LIST", sortOrder = "DATE", hidePastExams = true, showTitle = true,
+                    showDate = true, showTime = true, format = "SMART", maxRows = 4)
+                "PACE" -> it.copy(displayMode = if (displayMode == "LIST") "PAGED" else displayMode,
+                    palette = "FOREST", padding = 14, radius = 20, textSize = 44,
+                    showTitle = true, showProgress = true, showPercent = true, remainingProgress = true)
                 "POSTER" -> it.copy(palette = "CITRUS", textSize = 88, radius = 20)
                 "ORBITAL" -> it.copy(palette = "IRIS", textSize = 48, padding = 16)
                 "COLORBLOCK" -> it.copy(palette = "CORAL", textSize = 76, padding = 18)
@@ -137,16 +154,21 @@ data class ExamCountdown(
         put("urgency", urgency); put("urgentDays", urgentDays); put("warningDays", warningDays); put("showEdit", showEdit); put("tapAction", tapAction); put("widgetName", widgetName); put("listTextSize", listTextSize)
     }.toString()
     companion object {
-        val FORMATS = listOf("DAYS", "WEEKS", "HOURS", "MONTHS", "WEEKDAYS")
+        val FORMATS = listOf("SMART", "DAYS", "WEEKS", "HOURS", "MONTHS", "WEEKDAYS")
         val PALETTES = listOf("THEME", "DARK", "LIGHT", "OCEAN", "FOREST", "ROSE", "AMBER", "LAVENDER", "SLATE", "CITRUS", "IRIS", "CORAL", "CUSTOM")
         val BOLD_DESIGNS = listOf("POSTER", "ORBITAL", "AURORA", "BENTO", "SIGNAL")
         val GLASS_DESIGNS = listOf("FROST", "PRISM", "LAYERS")
-        val ACTIVE_DESIGNS = BOLD_DESIGNS + GLASS_DESIGNS
+        val STUDY_DESIGNS = listOf("PASS", "AGENDA", "PACE")
+        val ACTIVE_DESIGNS = BOLD_DESIGNS + GLASS_DESIGNS + STUDY_DESIGNS
         // Retain these IDs for installed widgets, saved layouts and portable backups.
         val LEGACY_DESIGNS = listOf("CLASSIC", "HERO", "TICKET", "MINIMAL", "TIMELINE", "DASHBOARD", "COLORBLOCK")
-        fun designCategory(design: String) = if (design in GLASS_DESIGNS) "Glass" else "Bold"
+        fun designCategory(design: String) = when (design) {
+            in STUDY_DESIGNS -> "Study"
+            in GLASS_DESIGNS -> "Glass"
+            else -> "Bold"
+        }
         val DESIGNS = LEGACY_DESIGNS + ACTIVE_DESIGNS
-        fun newWidget() = ExamCountdown().withDesign("AURORA")
+        fun newWidget() = ExamCountdown().withDesign("PASS").copy(endedText = "Exam started")
         val DISPLAY_MODES = listOf("SINGLE", "NEXT", "LIST", "PAGED")
         fun read(raw: String): ExamCountdown {
             return readDraft(raw).also { it.validate() }
@@ -193,7 +215,18 @@ class ExamCountdownStore(context: Context) {
     fun activeExam(widget: Int): String = bindings.getString("active_$widget", "") ?: ""
     fun setActiveExam(widget: Int, event: String) { bindings.edit().putString("active_$widget", event).apply() }
     fun removeWidget(widget: Int) { bindings.edit().remove(widget.toString()).remove("active_$widget").apply() }
-    fun rebind(old: Int, new: Int) { eventId(old)?.let { bindings.edit().putString(new.toString(), it).putString("active_$new", activeExam(old)).remove(old.toString()).remove("active_$old").apply() } }
+    fun rebind(old: Int, new: Int) = rebindAll(listOf(old to new))
+
+    fun rebindAll(ids: List<Pair<Int, Int>>) {
+        // Android may reuse an old ID for a different instance in this same restore.
+        val saved = ids.mapNotNull { (old, new) ->
+            eventId(old)?.let { Triple(new, it, activeExam(old)) }
+        }
+        val edit = bindings.edit()
+        ids.forEach { (old, _) -> edit.remove(old.toString()).remove("active_$old") }
+        saved.forEach { (id, key, active) -> edit.putString(id.toString(), key).putString("active_$id", active) }
+        edit.apply()
+    }
 }
 
 /** One exam in a widget; visual settings belong to the widget, not this event. */

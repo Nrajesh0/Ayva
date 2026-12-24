@@ -52,7 +52,7 @@ internal fun ExamTextControls(draft: ExamCountdown, change: (ExamCountdown) -> U
 @Composable
 internal fun ExamVisibleDetails(draft: ExamCountdown, change: (ExamCountdown) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val summary=buildList {if(draft.showTitle)add("Name");if(draft.showDate)add("Date");if(draft.showTime)add("Time");if(draft.showVenue)add("Venue");if(draft.showBadge)add("Label");if(draft.showMessage)add("Message")}.joinToString(" · ")
+    val summary=buildList {if(draft.showTitle)add("Name");if(draft.showDate)add("Date");if(draft.showTime)add(if (draft.showZone) "Time & UTC offset" else "Time");if(draft.showVenue)add("Venue");if(draft.showBadge)add("Label");if(draft.showMessage)add("Message")}.joinToString(" · ")
     ExamGroup("On the widget") {
         WidgetEditorRow("Visible details",summary.ifBlank{"Countdown only"},onClick={open=true})
         if(draft.showDate) WidgetChoiceRow("Date format",draft.dateStyle,listOf("SHORT","LONG","ISO"),
@@ -73,6 +73,7 @@ internal fun ExamVisibleDetails(draft: ExamCountdown, change: (ExamCountdown) ->
             WidgetToggleRow("Exam name",draft.showTitle){change(draft.copy(showTitle=it))}
             WidgetToggleRow("Exam date",draft.showDate){change(draft.copy(showDate=it))}
             WidgetToggleRow("Exam time",draft.showTime){change(draft.copy(showTime=it))}
+            if (draft.showTime) WidgetToggleRow("Show UTC offset", draft.showZone) { change(draft.copy(showZone = it)) }
             WidgetToggleRow("Venue",draft.showVenue){change(draft.copy(showVenue=it))}
             WidgetToggleRow("Exam label",draft.showBadge){change(draft.copy(showBadge=it))}
             WidgetToggleRow("Personal message",draft.showMessage){change(draft.copy(showMessage=it))}

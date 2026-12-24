@@ -41,6 +41,57 @@ class ExamWidgetTest {
         app.getSharedPreferences("exam_widget_bindings",0).edit().clear().commit()
         AppThemeManager.init(app); AppThemeManager.setThemeMode(app, ThemeMode.OLED)
     }
+    @Test fun studyLayoutsShowUsefulDetailsAndPreserveTheSchedule() {
+        val source = multiple().copy(widgetName = "")
+        for (design in ExamCountdown.STUDY_DESIGNS) {
+            val value = source.withDesign(design)
+            assertEquals(source.exams(), ExamCountdown.read(value.json()).exams())
+            val view = apply(value, height = 180)
+            when (design) {
+                "PASS" -> {
+                    assertEquals(View.VISIBLE, view.findViewById<View>(R.id.exam_venue).visibility)
+                    assertTrue(view.findViewById<TextView>(R.id.exam_date).text.contains("9:00"))
+                }
+                "PACE" -> {
+                    assertEquals(View.VISIBLE, view.findViewById<View>(R.id.exam_progress).visibility)
+                    assertEquals(View.VISIBLE, view.findViewById<View>(R.id.exam_percent).visibility)
+                }
+                "AGENDA" -> {
+                    val list = view.findViewById<android.view.ViewGroup>(R.id.exam_list)
+                    assertTrue(list.childCount >= 2)
+                    assertEquals("Banking exam",list.getChildAt(0).findViewById<TextView>(R.id.exam_name).text.toString())
+                }
+            }
+            capture(view, "study-$design")
+            capture(apply(value, 180, 140), "small-$design")
+        }
+    }
+
+    @Test fun countdownHandlesTheFinalHourAndFinishedMessage() {
+        val value = base().copy(format = "SMART")
+        val target = value.target().toInstant()
+        assertEquals("2h left", value.headline(target.minusSeconds(3601)))
+        assertEquals("1h left", value.headline(target.minusSeconds(3600)))
+        assertEquals("Under 1h left", value.headline(target.minusSeconds(1)))
+        assertEquals("Under 1h left", value.copy(format = "HOURS").headline(target.minusSeconds(60)))
+        assertEquals(value.endedText, value.headline(target))
+        assertEquals("Under 1h since", value.copy(countUp = true).headline(target.plusSeconds(2)))
+        assertEquals("Exam started", value.copy(endedText = "").headline(target))
+    }
+
+    @Test fun overlappingRestoreIdsPreserveEachWidgetAndPage() {
+        val store = ExamCountdownStore(app)
+        store.save(1, multiple().copy(displayMode = "PAGED"))
+        store.save(2, base().copy(name = "Physics"))
+        store.setActiveExam(1, "third")
+        store.rebindAll(listOf(1 to 2, 2 to 1))
+        assertEquals("Physics", store.get(1)?.name)
+        assertEquals("Civil services", store.get(2)?.name)
+        assertEquals("third", store.activeExam(2))
+        store.rebind(2, 2)
+        assertEquals("third", store.activeExam(2))
+    }
+
     @Test fun oldJsonKeepsItsOriginalAppearanceAndHiddenDateBehavior() {
         val original = base().copy(showDate=false)
         val raw = JSONObject(original.json())
@@ -271,8 +322,8 @@ class ExamWidgetTest {
         bitmap.recycle()
     }
     @Test fun streamlinedCatalogAndNewWidgetDefaultsKeepLegacyBackupsReadable() {
-        assertEquals(setOf("POSTER","ORBITAL","AURORA","BENTO","SIGNAL","FROST","PRISM","LAYERS"),ExamCountdown.ACTIVE_DESIGNS.toSet())
-        assertEquals("AURORA",ExamCountdown.newWidget().design)
+        assertEquals(setOf("POSTER","ORBITAL","AURORA","BENTO","SIGNAL","FROST","PRISM","LAYERS","PASS","AGENDA","PACE"),ExamCountdown.ACTIVE_DESIGNS.toSet())
+        assertEquals("PASS",ExamCountdown.newWidget().design)
         ExamCountdown.newWidget().validate()
         for(design in ExamCountdown.LEGACY_DESIGNS) {
             val old=multiple().copy(design=design,font="SERIF",showTime=true,align="END")
@@ -280,7 +331,7 @@ class ExamWidgetTest {
             assertEquals(old,ExamCountdown.read(old.json()))
         }
     }
-    @Test fun oneExamListUsesTheFullDesignAndNeverPrintsTimezoneText() {
+    @Test fun oneExamListUsesTheFullDesignAndShowsOffsetWithoutRawZoneIds() {
         val event=ExamCountdown(name="My exam",date="2026-11-21",time="23:00",zone="Asia/Kolkata",startDate="2026-11-01",
             design="LAYERS",displayMode="LIST",format="HOURS",showTime=true,showZone=true,dateStyle="ISO").withDesign("LAYERS")
         for(design in ExamCountdown.ACTIVE_DESIGNS) {
@@ -294,6 +345,8 @@ class ExamWidgetTest {
         }
         capture(apply(event,height=260),"single-list-fixed")
         capture(apply(event.withEssentialDetails(),height=260),"single-list-essentials")
+        assertTrue(ExamWidgetPresentation.date(event,true).endsWith("UTC+05:30"))
+        assertFalse(ExamWidgetPresentation.date(event.copy(showZone=false),true).contains("UTC"))
         assertEquals("Asia/Kolkata",ExamCountdown.read(event.json()).zone)
     }
     @Test fun actualWidgetSizesUsePairsAndKeepNavigationOnTheVisiblePage() {
@@ -313,6 +366,11 @@ class ExamWidgetTest {
         ExamCountdownStore(app).save(101,value)
         ExamCountdownProvider().onReceive(portrait,Intent(app,ExamCountdownProvider::class.java).setAction(ExamCountdownProvider.NEXT).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,101))
         assertEquals("third",ExamCountdownStore(app).activeExam(101))
+        ExamCountdownStore(app).setActiveExam(101,"")
+        ExamCountdownProvider().onReceive(portrait, Intent(app,ExamCountdownProvider::class.java)
+            .setAction(ExamCountdownProvider.NEXT).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,101)
+            .putExtra("renderWidth",400).putExtra("renderHeight",110))
+        assertEquals("second", ExamCountdownStore(app).activeExam(101))
     }
     @Test fun compactListsAndLargeFontsKeepEveryVisibleTextInsideTheWidget() {
         for(scale in listOf(1f,1.6f,2f)) {
@@ -396,7 +454,9 @@ class ExamWidgetTest {
         File("build/reports/exam-widgets/$name-bounds.txt").apply { parentFile!!.mkdirs();writeText(bounds.toString()) }
         val bitmap=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap);view.draw(canvas);canvas.setBitmap(null)
-        val file=File("build/reports/exam-widgets/$name.png").apply { parentFile!!.mkdirs() }
+        val directory = if (name.startsWith("study-") || name.startsWith("small-"))
+            "build/test-results/testDebugUnitTest/exam-widgets" else "build/reports/exam-widgets"
+        val file=File("$directory/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) };bitmap.recycle()
     }
 }
