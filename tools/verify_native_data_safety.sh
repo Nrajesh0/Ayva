@@ -46,5 +46,7 @@ adb shell am force-stop com.focusbyrj.app
 adb shell am start -W -n com.focusbyrj.app/.MainActivity > build/native-verification/cold-start.txt
 if [ "$sdk_level" -ge 33 ]; then
   adb shell am force-stop com.focusbyrj.app
+  adb shell wm size 1080x2340
+  adb shell wm density 420
   run_test com.focusbyrj.app.ui.BillsCaptureDeviceTest build/native-verification/bills-capture.txt
 fi

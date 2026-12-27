@@ -43,11 +43,21 @@ class BillsCaptureDeviceTest {
             scheduled.forEach { BillsStore.save(app, it, null) }
             AppThemeManager.setThemeMode(app, ThemeMode.LIGHT)
             prefs.edit().putBoolean("has_seen_permission_onboarding", true).putString("default_start_tab", "bills").commit()
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 fun capture(name: String) {
                     compose.waitForIdle()
                     Thread.sleep(800)
-                    screenshot("bills-$name.png")
+                    // Render the fixture's own view tree. Bills intentionally protects system screenshots.
+                    check(BillsStore.snapshot(app).toSet() == scheduled.toSet())
+                    scenario.onActivity { activity ->
+                        val view = activity.window.decorView
+                        val frame = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        view.draw(android.graphics.Canvas(frame))
+                        java.io.File(app.getExternalFilesDir(null), "bills-$name.png").outputStream().use { out ->
+                            frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        frame.recycle()
+                    }
                 }
                 compose.waitUntil(25_000) {
                     compose.onAllNodesWithText("Remaining this month").fetchSemanticsNodes().isNotEmpty()
@@ -60,11 +70,13 @@ class BillsCaptureDeviceTest {
                 compose.onNodeWithContentDescription("Next month").performClick()
                 capture("next-month")
                 compose.onNodeWithText("By date").performScrollTo().performClick()
-                capture("sorting")
+
                 compose.onNodeWithText("By amount").performClick()
-                compose.onNodeWithText("Upcoming").performScrollTo()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Dropbox"))
+                compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
                 capture("upcoming")
-                compose.onNodeWithText("Dropbox").performScrollTo().performClick()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Dropbox"))
+                compose.onNodeWithText("Dropbox").performClick()
                 capture("detail")
             }
         } finally {
