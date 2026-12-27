@@ -225,8 +225,13 @@ class AutomaticBackupUiTest {
         compose.runOnIdle { store.save(store.config().copy(keyExported = true)) }
         waitForCondition(5000) { compose.onAllNodesWithText("STEP 3 OF 3").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Weekly").performClick()
-        waitForCondition(5000) { store.config().frequency.unit == "WEEKS" }
-        compose.onNodeWithText("Turn on automatic backups").assertIsEnabled()
+        // The preference write precedes the main-thread update that clears the busy state.
+        val enable = hasText("Turn on automatic backups")
+        waitForCondition(5000) {
+            store.config().frequency.unit == "WEEKS" &&
+                compose.onAllNodes(enable and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(enable).assertIsEnabled()
         assertFalse(store.config().enabled)
         assertFalse(store.config().keyAcknowledged)
         capture("automatic-backup-confirm")
