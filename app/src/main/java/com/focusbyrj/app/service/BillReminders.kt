@@ -312,6 +312,7 @@ internal object BillReminders {
             else -> if (days < 0) "overdue" else "in $days days"
         }
         val headline = when {
+            item.isEstimated -> if (days < 0) "Estimated card date passed · Check statement" else "Estimated card payment $date · Check statement"
             item.isTrial -> when (days) {
                 0L -> "Trial ends today"
                 1L -> "Trial ends tomorrow"
@@ -373,7 +374,7 @@ internal object BillReminders {
             }
         }
         if (bill.kind == BillKind.SUBSCRIPTION) {
-            val brand = SubscriptionCatalog.find(bill.service)?.icon
+            val brand = SubscriptionCatalog.forDisplay(bill.service, bill.title)?.icon
             if (brand != null) androidx.appcompat.content.res.AppCompatResources.getDrawable(context, brand)?.let { builder.setLargeIcon(it.toBitmap(96, 96)) }
         }
         if (bill.autoPay && !item.isTrial) {

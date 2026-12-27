@@ -5,6 +5,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BillsLogicTest {
+    @Test fun estimatedDueDatesFollowStatementMonthAndRespectOneOffChanges() {
+        val statement = date("2028-01-15")
+        val card = Bill(kind = BillKind.CARD, title = "Card", start = statementDue(statement, 18),
+            repeat = BillRepeat.MONTHLY, statementDays = 18)
+        card.validate()
+        assertEquals(date("2028-02-02"), card.start)
+        assertEquals(date("2028-03-04"), card.occurrence(1)?.due)
+        assertEquals(date("2028-04-02"), card.occurrence(2)?.due)
+        val edited = card.adjust(card.occurrence(1)!!, date("2028-03-02"), null)
+        assertFalse(edited.occurrence(1)!!.isEstimated)
+        assertTrue(edited.occurrence(2)!!.isEstimated)
+        assertEquals(date("2028-02-28"), edited.occurrence(1)!!.alerts().single().second.toLocalDate())
+        assertEquals(date("2028-04-02"), edited.occurrence(2)?.due)
+        assertEquals(date("2027-03-20"), statementDue(date("2027-01-31"), 20, 1))
+        assertEquals(date("2027-04-20"), statementDue(date("2027-01-31"), 20, 2))
+        assertThrows(IllegalArgumentException::class.java) { card.copy(statementDays = 0).validate() }
+        assertThrows(IllegalArgumentException::class.java) { card.copy(repeat = BillRepeat.WEEKLY).validate() }
+        assertNull(paymentWindow("Unknown").days)
+        assertNull(paymentWindow("American Express").days)
+        assertEquals(18, paymentWindow("ICICI").days)
+        assertEquals(20, paymentWindow("SBI Card").days)
+    }
+
+    @Test fun subscriptionDirectoryKeepsStableIdsAndFindsProvidersByBrandOrCategory() {
+        val catalog = SubscriptionCatalog
+        val ids = catalog.services.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(ids.all { it.matches(Regex("[a-z0-9_]{1,40}")) })
+        assertEquals(ids.toSet(), (catalog.popular + catalog.search("", null)).map { it.id }.toSet())
+        assertEquals("ChatGPT", catalog.find("chatgpt")?.name)
+        assertTrue(catalog.search("openai", "AI assistants").any { it.id == "chatgpt" })
+        assertTrue(catalog.search("AI coding", null).any { it.name == "Cursor" })
+        assertTrue(catalog.search("spotify", "AI coding").isEmpty())
+        assertEquals("YouTube Premium", catalog.find("youtube")?.name)
+        assertNotNull(bankIcon("ICICI"))
+        assertEquals(bankIcon("ICICI"), bankIcon("ICICI Bank"))
+        assertNotEquals(bankIcon("ICICI"), bankIcon("SBI Card"))
+        assertNull(bankIcon("Custom bank"))
+    }
+
     @Test fun dashboardKeepsCurrenciesSeparateAndIncludesUndatedCardsInSearch() {
         val today = date("2027-01-30")
         val rent = Bill(kind = BillKind.BILL, title = "Rent", start = today, amount = 50_000)

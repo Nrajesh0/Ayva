@@ -18,10 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focusbyrj.app.R
 import com.focusbyrj.app.data.bills.*
@@ -132,17 +135,30 @@ private fun BillKind.ink(): Color {
     }
 }
 
+private val glyphColors = listOf(Color(0xFF2259AD), Color(0xFF08756B), Color(0xFF843C90),
+    Color(0xFFAB4130), Color(0xFF5543AC), Color(0xFF22617D), Color(0xFFA02E58))
+
 @Composable
-internal fun BillGlyph(kind: BillKind, provider: String = "", name: String = "", size: Int = 42) {
-    val service = SubscriptionCatalog.find(provider)
+internal fun BillGlyph(kind: BillKind, provider: String = "", name: String = "", size: Int = 42, issuer: String = "") {
+    val service = if (kind == BillKind.SUBSCRIPTION) SubscriptionCatalog.forDisplay(provider, name) else null
     val color = kind.ink()
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .28f).dp)).background(color.copy(alpha = 0.13f)),
         contentAlignment = Alignment.Center) {
-        val icon = service?.icon
+        val icon = if (kind == BillKind.CARD) bankIcon(issuer) else service?.icon
         if (icon != null) {
             Image(painterResource(icon), null, Modifier.fillMaxSize())
-        } else if (kind == BillKind.SUBSCRIPTION && name.isNotBlank()) {
-            Text((service?.name ?: name).trim().take(1).uppercase(), color = color, fontWeight = FontWeight.Bold)
+        } else if ((kind == BillKind.SUBSCRIPTION && name.isNotBlank()) ||
+            (kind == BillKind.CARD && issuer.isNotBlank())) {
+            val label = if (kind == BillKind.CARD) issuer else service?.name ?: name
+            val initials = remember(label) {
+                val parts = label.trim().split(' ').filter { it.isNotEmpty() }
+                if (parts.size > 1) parts.take(2).joinToString("") { it.take(1) }.uppercase()
+                else label.take(2).uppercase()
+            }
+            val shade = glyphColors[Math.floorMod(label.hashCode(), glyphColors.size)]
+            Box(Modifier.fillMaxSize().background(shade), contentAlignment = Alignment.Center) {
+                Text(initials, color = Color.White, fontSize = (size * .34f).sp, maxLines = 1, fontWeight = FontWeight.Bold)
+            }
         } else {
             Icon(painterResource(kind.icon()), null, Modifier.size((size / 2).dp), tint = color)
         }
@@ -166,6 +182,7 @@ internal fun BillRow(
     value: String? = null,
     attention: Boolean = false,
     card: Bill? = null,
+    issuer: String = "",
     trailing: @Composable () -> Unit = {},
 ) {
     Surface(
@@ -174,7 +191,7 @@ internal fun BillRow(
         color = MaterialTheme.colorScheme.surface,
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (card == null) BillGlyph(kind, service, if (kind == BillKind.SUBSCRIPTION) title else "")
+            if (card == null) BillGlyph(kind, service, if (kind == BillKind.SUBSCRIPTION) title else "", issuer = issuer)
             else BillCardThumb(card)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -209,6 +226,7 @@ internal fun BillPage(title: String, back: () -> Unit, actions: @Composable RowS
 }
 
 internal fun BillOccurrence.dateLabel(today: LocalDate): String = when {
+    isEstimated -> "Estimated · ${shortBillDate(due)}"
     isTrial -> "Trial ends · ${shortBillDate(due)}"
     bill.autoPay && due < today -> "Check autopay · ${shortBillDate(due)}"
     bill.kind == BillKind.SUBSCRIPTION && due < today -> "Renewal to review · ${shortBillDate(due)}"
@@ -222,11 +240,52 @@ internal fun BillKind.recordLabel() = when (this) {
 }
 
 @Composable
+private fun CardFront(art: CardArt, image: Int, modifier: Modifier) {
+    // Some issuers centre portrait products on a wide, transparent canvas.
+    val portrait = when (art.id) {
+        "icici_hpcl", "icici_mmt", "axis_reserve", "axis_magnus" -> true
+        else -> false
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AsyncImage(model = image, contentDescription = "${art.bank} ${art.name} card design",
+            modifier = Modifier.aspectRatio(if (portrait) .63f else 1.58f).clip(RoundedCornerShape(6)),
+            contentScale = ContentScale.Crop)
+    }
+}
+
+@Composable
+private fun ProductCard(art: CardArt, image: Int, bill: Bill, detail: String?, compact: Boolean) {
+    // Display the issuer sample separately from the user's own last four and payment details.
+    Row(Modifier.fillMaxSize().background(Color.Black.copy(.35f)).padding(if (compact) 8.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CardFront(art, image, Modifier.weight(if (compact) .44f else .55f).fillMaxHeight())
+        Column(Modifier.weight(if (compact) .56f else .45f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (!compact) Text(art.bank, color = Color.White.copy(.84f), style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(bill.title.ifBlank { art.name }, color = Color.White, fontWeight = FontWeight.SemiBold,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
+                maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            if (bill.lastFour.isNotBlank()) Text("•• ${bill.lastFour}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+            if (detail != null) Text(detail, color = Color.White, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 internal fun BillCardThumb(bill: Bill) {
     val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
-    Canvas(Modifier.size(width = 55.dp, height = 35.dp).clip(RoundedCornerShape(6.dp))
+    val image = art.front()
+    if (image != null) {
+        CardFront(art, image, Modifier.size(55.dp, 35.dp))
+        return
+    }
+    Box(Modifier.size(width = 55.dp, height = 35.dp).clip(RoundedCornerShape(6.dp))
         .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))) {
-        drawCardArt(art)
+        Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
+        bankIcon(bill.bank)?.let {
+            Image(painterResource(it), null, Modifier.padding(4.dp).size(11.dp).clip(RoundedCornerShape(2.dp)))
+        }
     }
 }
 
@@ -236,10 +295,22 @@ internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: Str
     val ink = if (art.light) Color(0xff15171c) else Color.White
     Box(modifier.clip(BillPanelShape).border(1.dp, ink.copy(alpha = 0.18f), BillPanelShape)) {
         Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
+        val image = art.front()
+        if (image != null) {
+            ProductCard(art, image, bill, detail, compact)
+            return@Box
+        }
         Column(Modifier.fillMaxSize().padding(if (compact) 13.dp else 20.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
-                if (!compact && bill.bank.isNotBlank()) Text(bill.bank, color = ink.copy(alpha = 0.82f),
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!compact && bill.bank.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        bankIcon(bill.bank)?.let {
+                            Image(painterResource(it), null, Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
+                        }
+                        Text(bill.bank, color = ink, style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 Text(bill.title.ifBlank { "Card preview" }, color = ink,
                     style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)

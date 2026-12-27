@@ -81,6 +81,8 @@ internal data class Bill(
     val closingAmount: Long? = null,
     val adjustments: Map<Int, BillAdjustment> = emptyMap(),
     val renewalPrices: Map<Int, Long> = emptyMap(),
+    // start remains the first due date for compatibility with manual schedules.
+    val statementDays: Int? = null,
 ) {
     val paidCount: Int get() = previouslyPaid + completions.size
     val remaining: Long? get() = if (kind == BillKind.EMI) openThrough(LocalDate.MAX).sumOf { it.amount ?: 0 } else null
@@ -91,6 +93,11 @@ internal data class Bill(
     fun validate() {
         require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false))
         require(title.isNotBlank() && title.length <= 100) { "Enter a name of up to 100 characters." }
+        if (statementDays != null) {
+            require(kind == BillKind.CARD && cardType == SavedCardType.CREDIT &&
+                repeat == BillRepeat.MONTHLY && statementDays in 1..60 && start != null &&
+                start.minusDays(statementDays.toLong()).year in 1900..2199) { "Check the statement date and payment window." }
+        }
         require(start == null && kind == BillKind.CARD || start?.year?.let { it in 1900..2199 } == true) { "Choose a valid date." }
         require(bank.length <= 60 && (lastFour.isEmpty() || lastFour.matches(Regex("[0-9]{4}"))))
         require(design in 0..2 && service.length <= 40 && service.all { it.isLowerCase() || it.isDigit() || it == '_' })
@@ -138,8 +145,8 @@ internal data class Bill(
             require(adjustment.amount == null || kind == BillKind.EMI && adjustment.amount in 1..MAX_AMOUNT)
             val anchor = requireNotNull(start)
             if (repeat != BillRepeat.ONCE) {
-                require(adjustment.due > repeat.date(anchor, (number - startNumber - 1).toLong()) &&
-                    adjustment.due < repeat.date(anchor, (number - startNumber + 1).toLong())) {
+                require(adjustment.due > regularDate(number - 1, anchor) &&
+                    adjustment.due < regularDate(number + 1, anchor)) {
                     "Choose a date within this billing cycle."
                 }
             }
@@ -157,7 +164,13 @@ internal data class Bill(
 
     private fun scheduledDate(number: Int, anchor: LocalDate): LocalDate =
         if (number == finalNumber && finalDue != null) finalDue
-        else repeat.date(anchor, (number - startNumber).toLong())
+        else regularDate(number, anchor)
+
+    private fun regularDate(number: Int, anchor: LocalDate): LocalDate {
+        val step = (number - startNumber).toLong()
+        val days = statementDays ?: return repeat.date(anchor, step)
+        return statementDue(anchor.minusDays(days.toLong()), days, step)
+    }
 
     fun occurrence(number: Int): BillOccurrence? {
         if (number !in startNumber..finalNumber || number >= MAX_OCCURRENCES) return null
@@ -264,6 +277,7 @@ internal data class BillOccurrence(val bill: Bill, val number: Int, val due: Loc
     val key get() = "${bill.id}/$number/$due"
     val cycle get() = BillCycle(number, due)
     val isTrial get() = number == bill.trialNumber
+    val isEstimated get() = bill.statementDays != null && number !in bill.adjustments
 
     fun alerts(): List<Pair<Int, LocalDateTime>> =
         if (bill.autoPay && !isTrial && bill.leads.isNotEmpty()) listOf(-1 to due.plusDays(1).atTime(bill.remindAt))

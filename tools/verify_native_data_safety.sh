@@ -40,7 +40,7 @@ sdk_level="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 if [ "$sdk_level" -ge 33 ]; then adb shell pm grant com.focusbyrj.app android.permission.POST_NOTIFICATIONS; fi
 adb shell appops set com.focusbyrj.app GET_USAGE_STATS allow
 adb shell appops set com.focusbyrj.app SYSTEM_ALERT_WINDOW allow
-ui_classes=com.focusbyrj.app.ui.TaskSheetBackDeviceTest,com.focusbyrj.app.ui.QuickAddBackDeviceTest,com.focusbyrj.app.ui.ChatModeDeviceTest,com.focusbyrj.app.ui.HabitSheetBackDeviceTest,com.focusbyrj.app.ui.MainNoteBackDeviceTest,com.focusbyrj.app.ui.QuickNoteBackDeviceTest,com.focusbyrj.app.ui.chat.FocusedDiscoveryDeviceTest,com.focusbyrj.app.ui.components.SmokePawChestDeviceTest
+ui_classes=com.focusbyrj.app.ui.BillStatementDeviceTest,com.focusbyrj.app.ui.TaskSheetBackDeviceTest,com.focusbyrj.app.ui.QuickAddBackDeviceTest,com.focusbyrj.app.ui.ChatModeDeviceTest,com.focusbyrj.app.ui.HabitSheetBackDeviceTest,com.focusbyrj.app.ui.MainNoteBackDeviceTest,com.focusbyrj.app.ui.QuickNoteBackDeviceTest,com.focusbyrj.app.ui.chat.FocusedDiscoveryDeviceTest,com.focusbyrj.app.ui.components.SmokePawChestDeviceTest
 run_test "$ui_classes" build/native-verification/editor-and-ui.txt
 adb shell am force-stop com.focusbyrj.app
 adb shell am start -W -n com.focusbyrj.app/.MainActivity > build/native-verification/cold-start.txt

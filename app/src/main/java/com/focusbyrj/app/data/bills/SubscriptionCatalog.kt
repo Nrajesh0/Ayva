@@ -1,7 +1,6 @@
 package com.focusbyrj.app.data.bills
 
 import androidx.annotation.DrawableRes
-import com.focusbyrj.app.R
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.util.Currency
@@ -13,42 +12,48 @@ internal data class SubscriptionService(
     val aliases: String = "",
     @DrawableRes val icon: Int? = null,
 ) {
-    fun matches(query: String) = "$name $aliases".contains(query.trim(), ignoreCase = true)
+    private val keywords = "$name $aliases"
+
+    fun matches(query: String) = keywords.contains(query.trim(), ignoreCase = true)
 }
 
 internal object SubscriptionCatalog {
-    val popular = listOf(
-        SubscriptionService("jiohotstar", "JioHotstar", "Hotstar Disney JioCinema", R.drawable.bills_brand_jiohotstar),
-        SubscriptionService("youtube", "YouTube Premium", "YT Music Google", R.drawable.bills_brand_youtube),
-        SubscriptionService("prime", "Amazon Prime", "Prime Video Amazon", R.drawable.bills_brand_prime),
-        SubscriptionService("netflix", "Netflix", icon = R.drawable.bills_brand_netflix),
-        SubscriptionService("spotify", "Spotify", icon = R.drawable.bills_brand_spotify),
-        SubscriptionService("google_one", "Google One", "Google Drive Storage", R.drawable.bills_brand_google_one),
-        SubscriptionService("swiggy", "Swiggy One", icon = R.drawable.bills_brand_swiggy),
-        SubscriptionService("zomato", "Zomato Gold", icon = R.drawable.bills_brand_zomato),
-    )
+    val categories = subscriptionDirectory()
+    val services = categories.values.flatten()
+    private val byId = services.associateBy { it.id }
+    val popular = listOf("jiohotstar", "youtube", "prime", "netflix", "spotify", "google_one", "swiggy", "zomato")
+        .map { byId.getValue(it) }
 
-    val services = popular + listOf(
-        SubscriptionService("apple_music", "Apple Music", icon = R.drawable.bills_brand_apple_music),
-        SubscriptionService("apple_tv", "Apple TV+", "Apple TV Plus", R.drawable.bills_brand_apple_tv),
-        SubscriptionService("icloud", "iCloud+", "Apple Storage iCloud Plus", R.drawable.bills_brand_icloud),
-        SubscriptionService("audible", "Audible", icon = R.drawable.bills_brand_audible),
-        SubscriptionService("crunchyroll", "Crunchyroll", icon = R.drawable.bills_brand_crunchyroll),
-        SubscriptionService("dropbox", "Dropbox", icon = R.drawable.bills_brand_dropbox),
-        SubscriptionService("game_pass", "Xbox Game Pass", "Microsoft Xbox", R.drawable.bills_brand_game_pass),
-        SubscriptionService("sony_liv", "Sony LIV", "SonyLIV"),
-        SubscriptionService("zee5", "ZEE5", "Zee Five"),
-        SubscriptionService("airtel", "Airtel Xstream Play", "Airtel"),
-        SubscriptionService("aha", "aha", "Aha Video Telugu Tamil"),
-        SubscriptionService("blinkit", "Blinkit", "Grocery"),
-        SubscriptionService("zepto", "Zepto Pass", "Grocery"),
-        SubscriptionService("microsoft365", "Microsoft 365", "Office 365 OneDrive"),
-        SubscriptionService("chatgpt", "ChatGPT", "OpenAI"),
-        SubscriptionService("canva", "Canva Pro", "Design"),
-        SubscriptionService("adobe", "Adobe Creative Cloud", "Photoshop Lightroom"),
-    )
+    fun find(id: String) = byId[id]
 
-    fun find(id: String) = services.firstOrNull { it.id == id }
+    // Existing custom subscriptions can use artwork without rewriting their stored IDs.
+    private val byName by lazy { services.associateBy { it.name.lowercase(Locale.ROOT) } }
+
+    fun forDisplay(id: String, title: String) = if (id.isBlank() && title.isNotBlank()) {
+        byName[title.trim().lowercase(Locale.ROOT)]
+    } else find(id)
+
+    fun search(query: String, category: String?): List<SubscriptionService> {
+        val term = query.trim()
+        val pool = category?.let { categories[it] } ?: services
+        if (term.isEmpty()) return if (category == null) otherServices else pool
+        val groups = if (category == null && term.length >= 2) {
+            categories.filterKeys { it.contains(term, ignoreCase = true) }.values.flatten().toSet()
+        } else emptySet()
+        return pool.filter { it.matches(term) || it in groups }
+            .sortedWith(compareBy<SubscriptionService> {
+                when {
+                    it.name.equals(term, true) -> 0
+                    it.name.startsWith(term, true) -> 1
+                    it.matches(term) -> 2
+                    else -> 3
+                }
+            }.thenBy { it.name.lowercase(Locale.ROOT) })
+    }
+
+    private val otherServices by lazy {
+        (services - popular.toSet()).sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
 }
 
 internal fun billMoney(amount: Long, code: String): String {

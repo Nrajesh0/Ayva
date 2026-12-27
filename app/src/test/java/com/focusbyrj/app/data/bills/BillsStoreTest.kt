@@ -17,6 +17,12 @@ class BillsStoreTest {
     private val context get() = ApplicationProvider.getApplicationContext<Application>()
     private val due = LocalDate.of(2026, 12, 8)
 
+    @Test fun statementWindowSurvivesSavingAndReloading() {
+        val card = Bill(kind = BillKind.CARD, title = "Card", start = due, repeat = BillRepeat.MONTHLY, statementDays = 18)
+        BillsStore.save(context, card, null)
+        assertEquals(card, BillsStore.snapshot(context).single())
+    }
+
     @Test fun billAmountSurvivesPaymentAndUndo() {
         val rent = Bill(kind = BillKind.BILL, title = "Rent", start = due, amount = 150_000)
         BillsStore.save(context, rent, null)

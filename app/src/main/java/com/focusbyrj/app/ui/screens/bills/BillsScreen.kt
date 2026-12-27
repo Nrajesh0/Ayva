@@ -18,6 +18,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -93,22 +94,23 @@ internal fun BillsScreen(
         runCatching { BillReminders.enqueue(context) }
     }
 
-    var browsing by rememberSaveable { mutableStateOf<String?>(null) }
+    val current = YearMonth.from(today)
+    val pager = key(current) {
+        rememberPagerState(initialPage = current.billPage()) { BILL_MONTH_COUNT }
+    }
+    val month = billPageMonth(pager.settledPage)
     var day by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf(BillSort.DATE) }
-    val month = browsing?.let(YearMonth::parse) ?: YearMonth.from(today)
     val selected = day?.let(LocalDate::parse)?.takeIf { YearMonth.from(it) == month }
-    fun browse(target: YearMonth) {
-        browsing = target.takeUnless { it == YearMonth.from(today) }?.toString()
-        day = null
-    }
+    LaunchedEffect(month) { if (selected == null) day = null }
     fun selectTab(index: Int) {
         tab = index
         searching = false
         query = ""
-        browse(YearMonth.from(today))
+        day = null
+        pager.requestScrollToPage(current.billPage())
     }
-    androidx.activity.compose.BackHandler(searching || tab != 0 || selected != null || browsing != null) {
+    androidx.activity.compose.BackHandler(searching || tab != 0 || selected != null || month != current) {
         if (searching) { searching = false; query = "" } else selectTab(0)
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -116,10 +118,18 @@ internal fun BillsScreen(
             search = { searching = !searching; query = "" }, add = { addSheet = true },
             select = ::selectTab, library = library, account = account, settings = settings)
         BillItems { records ->
-            var calendar by remember(records, today, month) { mutableStateOf<BillMonth?>(null) }
+            val months = remember(records, today) { mutableStateMapOf<YearMonth, BillMonth>() }
             var agenda by remember(records, today) { mutableStateOf<List<BillOccurrence>?>(null) }
             LaunchedEffect(records, today, month, tab) {
-                if (tab == 0) calendar = withContext(Dispatchers.Default) { BillMonth.build(records, month, today) }
+                if (tab == 0) {
+                    // Keep the visible month and its two neighbours ready for swiping.
+                    val window = listOf(month, month.minusMonths(1), month.plusMonths(1))
+                    months.keys.filterNot { it in window }.forEach { months.remove(it) }
+                    for (target in window) {
+                        if (target.billPage() !in 0 until BILL_MONTH_COUNT || target in months) continue
+                        months[target] = withContext(Dispatchers.Default) { BillMonth.build(records, target, today) }
+                    }
+                }
                 if (tab == 1) agenda = withContext(Dispatchers.Default) { BillsAgenda.open(records, today, false) }
             }
             val activeKinds = remember(records) {
@@ -192,9 +202,9 @@ internal fun BillsScreen(
                             }
                             return@LazyColumn
                         }
-                        val page = calendar
-                        if (tab == 0 && page != null) item("month") {
-                            MonthCalendar(page, today, selected, ::browse) { date ->
+                        val page = months[month]
+                        if (tab == 0) item("month") {
+                            MonthCalendar(pager, months, today, selected, clearDay = { day = null }) { date ->
                                 day = if (date == selected) null else date.toString()
                             }
                         }
@@ -544,7 +554,7 @@ private fun BillCardStack(cards: List<Bill>, today: LocalDate, open: (String) ->
                         .zIndex(backIndex.toFloat()).clip(BillPanelShape)
                         .clickable(onClickLabel = if (card.id == front.id || spread) "Open ${card.title}" else "Bring ${card.title} forward") {
                             if (card.id == front.id || spread) open(card.id) else frontId = card.id
-                        }, detail = card.next()?.let { dueText(it.due, today) })
+                        }, detail = card.next()?.dateLabel(today))
                 }
             }
         }

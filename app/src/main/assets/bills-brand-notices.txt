@@ -46,3 +46,490 @@ Ayva adapted the logo-free programmatic artwork catalog and motif renderer from
 CardKeep contributors under GPL-3.0 on 2026-12-05.
 Source: https://github.com/santdas36/CardKeep/blob/9f511192b83222e2863db26ff923987e4cf23379/app/src/main/java/app/cardkeep/ui/CardArt.kt
 License: licenses/CardKeep-GPL-3.0.txt
+
+Additional directory icons
+Simple Icons (CC0-1.0), Lobe Icons (MIT, license below), and provider site icons.
+Site marks remain the property of their owners and identify providers only.
+bills_bank_onecard: https://getonecard.app (site icon via Google S2)
+bills_bank_standardchartered: https://sc.com (site icon via Google S2)
+bills_bank_amex: https://americanexpress.com (site icon via Google S2)
+bills_bank_aubank: https://aubank.in (site icon via Google S2)
+bills_bank_axisbank: https://axisbank.com (site icon via Google S2)
+bills_bank_bobcard: https://bankofbaroda.in (site icon via Google S2)
+bills_bank_hdfcbank: https://hdfcbank.bank.in (site icon via Google S2)
+bills_bank_hsbc: https://hsbc.co.in (site icon via Google S2)
+bills_bank_icicibank: https://icicibank.com (site icon via Google S2)
+bills_bank_idfcfirst: https://idfcfirstbank.com (site icon via Google S2)
+bills_bank_indusind: https://indusind.com (site icon via Google S2)
+bills_bank_kotak: https://kotak.com (site icon via Google S2)
+bills_bank_rblbank: https://rblbank.com (site icon via Google S2)
+bills_bank_sbicard: https://onlinesbi.sbi (site icon via Google S2)
+bills_bank_slice: https://www.sliceit.com/favicon.ico
+bills_bank_yesbank: https://yesbank.in (site icon via Google S2)
+bills_logo_1password: simple-icons@14.15.0/icons/1password.svg
+bills_logo_adblockplus: simple-icons@14.15.0/icons/adblockplus.svg
+bills_logo_adda247: https://adda247.com (site icon via Google S2)
+bills_logo_adguard: simple-icons@14.15.0/icons/adguard.svg
+bills_logo_adobe: https://adobe.com (site icon via Google S2)
+bills_logo_adobecreativecloud: https://adobe.com (site icon via Google S2)
+bills_logo_aha: https://aha.video (site icon via Google S2)
+bills_logo_airtable: simple-icons@14.15.0/icons/airtable.svg
+bills_logo_airtel: https://airtel.in (site icon via Google S2)
+bills_logo_airtelxstreamplay: https://airtel.in (site icon via Google S2)
+bills_logo_aistudio: @lobehub/icons-static-svg@1.65.0/icons/aistudio-color.svg
+bills_logo_akamai: simple-icons@14.15.0/icons/akamai.svg
+bills_logo_akiflow: simple-icons@14.15.0/icons/akiflow.svg
+bills_logo_algolia: simple-icons@14.15.0/icons/algolia.svg
+bills_logo_alltrails: simple-icons@14.15.0/icons/alltrails.svg
+bills_logo_amazon: simple-icons@14.15.0/icons/amazon.svg
+bills_logo_amazonluna: simple-icons@14.15.0/icons/amazonluna.svg
+bills_logo_amazonmusic: simple-icons@14.15.0/icons/amazonmusic.svg
+bills_logo_amazonmxplayer: https://mxplayer.in (site icon via Google S2)
+bills_logo_amazonprime: https://amazon.in (site icon via Google S2)
+bills_logo_amazonwebservices: simple-icons@14.15.0/icons/amazonwebservices.svg
+bills_logo_anthropic: @lobehub/icons-static-svg@1.65.0/icons/anthropic.svg
+bills_logo_anydesk: simple-icons@14.15.0/icons/anydesk.svg
+bills_logo_apple: https://apple.com (site icon via Google S2)
+bills_logo_applepodcasts: simple-icons@14.15.0/icons/applepodcasts.svg
+bills_logo_appsmith: simple-icons@14.15.0/icons/appsmith.svg
+bills_logo_arstechnica: simple-icons@14.15.0/icons/arstechnica.svg
+bills_logo_asana: simple-icons@14.15.0/icons/asana.svg
+bills_logo_auth0: simple-icons@14.15.0/icons/auth0.svg
+bills_logo_autodeskmaya: simple-icons@14.15.0/icons/autodeskmaya.svg
+bills_logo_autodeskrevit: simple-icons@14.15.0/icons/autodeskrevit.svg
+bills_logo_avast: simple-icons@14.15.0/icons/avast.svg
+bills_logo_avira: simple-icons@14.15.0/icons/avira.svg
+bills_logo_backblaze: simple-icons@14.15.0/icons/backblaze.svg
+bills_logo_badoo: simple-icons@14.15.0/icons/badoo.svg
+bills_logo_bandcamp: simple-icons@14.15.0/icons/bandcamp.svg
+bills_logo_bandlab: simple-icons@14.15.0/icons/bandlab.svg
+bills_logo_basecamp: simple-icons@14.15.0/icons/basecamp.svg
+bills_logo_beatport: simple-icons@14.15.0/icons/beatport.svg
+bills_logo_betterstack: simple-icons@14.15.0/icons/betterstack.svg
+bills_logo_bigbasketbbstar: https://bigbasket.com (site icon via Google S2)
+bills_logo_bigcommerce: simple-icons@14.15.0/icons/bigcommerce.svg
+bills_logo_bilibili: @lobehub/icons-static-svg@1.65.0/icons/bilibili-color.svg
+bills_logo_bitbucket: simple-icons@14.15.0/icons/bitbucket.svg
+bills_logo_bitdefender: simple-icons@14.15.0/icons/bitdefender.svg
+bills_logo_bitrise: simple-icons@14.15.0/icons/bitrise.svg
+bills_logo_bitwarden: simple-icons@14.15.0/icons/bitwarden.svg
+bills_logo_blinkit: https://blinkit.com (site icon via Google S2)
+bills_logo_bookmyshowstream: https://bookmyshow.com (site icon via Google S2)
+bills_logo_box: simple-icons@14.15.0/icons/box.svg
+bills_logo_brevo: simple-icons@14.15.0/icons/brevo.svg
+bills_logo_buffer: simple-icons@14.15.0/icons/buffer.svg
+bills_logo_buildkite: simple-icons@14.15.0/icons/buildkite.svg
+bills_logo_buymeacoffee: simple-icons@14.15.0/icons/buymeacoffee.svg
+bills_logo_byjus: https://byjus.com (site icon via Google S2)
+bills_logo_calendly: simple-icons@14.15.0/icons/calendly.svg
+bills_logo_canvapro: https://canva.com (site icon via Google S2)
+bills_logo_carrd: simple-icons@14.15.0/icons/carrd.svg
+bills_logo_castbox: simple-icons@14.15.0/icons/castbox.svg
+bills_logo_ccleaner: simple-icons@14.15.0/icons/ccleaner.svg
+bills_logo_cinema4d: simple-icons@14.15.0/icons/cinema4d.svg
+bills_logo_circleci: simple-icons@14.15.0/icons/circleci.svg
+bills_logo_civitai: @lobehub/icons-static-svg@1.65.0/icons/civitai-color.svg
+bills_logo_claude: @lobehub/icons-static-svg@1.65.0/icons/claude-color.svg
+bills_logo_clerk: simple-icons@14.15.0/icons/clerk.svg
+bills_logo_clickup: simple-icons@14.15.0/icons/clickup.svg
+bills_logo_cline: @lobehub/icons-static-svg@1.65.0/icons/cline.svg
+bills_logo_clipdrop: @lobehub/icons-static-svg@1.65.0/icons/clipdrop.svg
+bills_logo_clockify: simple-icons@14.15.0/icons/clockify.svg
+bills_logo_cloudflare: @lobehub/icons-static-svg@1.65.0/icons/cloudflare-color.svg
+bills_logo_cloudinary: simple-icons@14.15.0/icons/cloudinary.svg
+bills_logo_cloudways: simple-icons@14.15.0/icons/cloudways.svg
+bills_logo_coda: simple-icons@14.15.0/icons/coda.svg
+bills_logo_codecademy: simple-icons@14.15.0/icons/codecademy.svg
+bills_logo_codecov: simple-icons@14.15.0/icons/codecov.svg
+bills_logo_codemagic: simple-icons@14.15.0/icons/codemagic.svg
+bills_logo_codepen: simple-icons@14.15.0/icons/codepen.svg
+bills_logo_codesandbox: simple-icons@14.15.0/icons/codesandbox.svg
+bills_logo_codingninjas: simple-icons@14.15.0/icons/codingninjas.svg
+bills_logo_confluence: simple-icons@14.15.0/icons/confluence.svg
+bills_logo_contentful: simple-icons@14.15.0/icons/contentful.svg
+bills_logo_copilot: @lobehub/icons-static-svg@1.65.0/icons/copilot-color.svg
+bills_logo_coreldraw: simple-icons@14.15.0/icons/coreldraw.svg
+bills_logo_cpanel: simple-icons@14.15.0/icons/cpanel.svg
+bills_logo_cultfit: https://cult.fit (site icon via Google S2)
+bills_logo_cursor: @lobehub/icons-static-svg@1.65.0/icons/cursor.svg
+bills_logo_dashlane: simple-icons@14.15.0/icons/dashlane.svg
+bills_logo_databricks: simple-icons@14.15.0/icons/databricks.svg
+bills_logo_datacamp: simple-icons@14.15.0/icons/datacamp.svg
+bills_logo_datadog: simple-icons@14.15.0/icons/datadog.svg
+bills_logo_datagrip: simple-icons@14.15.0/icons/datagrip.svg
+bills_logo_dazn: simple-icons@14.15.0/icons/dazn.svg
+bills_logo_dbeaver: simple-icons@14.15.0/icons/dbeaver.svg
+bills_logo_deepl: simple-icons@14.15.0/icons/deepl.svg
+bills_logo_deepseek: @lobehub/icons-static-svg@1.65.0/icons/deepseek-color.svg
+bills_logo_digitalocean: simple-icons@14.15.0/icons/digitalocean.svg
+bills_logo_discord: simple-icons@14.15.0/icons/discord.svg
+bills_logo_discoveryplus: https://discoveryplus.in (site icon via Google S2)
+bills_logo_distrokid: simple-icons@14.15.0/icons/distrokid.svg
+bills_logo_docker: simple-icons@14.15.0/icons/docker.svg
+bills_logo_duolingoplus: https://duolingo.com (site icon via Google S2)
+bills_logo_educative: simple-icons@14.15.0/icons/educative.svg
+bills_logo_edx: simple-icons@14.15.0/icons/edx.svg
+bills_logo_eightsleep: simple-icons@14.15.0/icons/eightsleep.svg
+bills_logo_elasticcloud: simple-icons@14.15.0/icons/elasticcloud.svg
+bills_logo_elementor: simple-icons@14.15.0/icons/elementor.svg
+bills_logo_elevenlabs: @lobehub/icons-static-svg@1.65.0/icons/elevenlabs.svg
+bills_logo_enpass: simple-icons@14.15.0/icons/enpass.svg
+bills_logo_erosnow: https://erosnow.com (site icon via Google S2)
+bills_logo_evernote: simple-icons@14.15.0/icons/evernote.svg
+bills_logo_expensify: simple-icons@14.15.0/icons/expensify.svg
+bills_logo_expo: simple-icons@14.15.0/icons/expo.svg
+bills_logo_expressvpn: simple-icons@14.15.0/icons/expressvpn.svg
+bills_logo_f1: simple-icons@14.15.0/icons/f1.svg
+bills_logo_faceit: simple-icons@14.15.0/icons/faceit.svg
+bills_logo_fastly: simple-icons@14.15.0/icons/fastly.svg
+bills_logo_fathom: simple-icons@14.15.0/icons/fathom.svg
+bills_logo_feedly: simple-icons@14.15.0/icons/feedly.svg
+bills_logo_figma: https://figma.com (site icon via Google S2)
+bills_logo_filen: simple-icons@14.15.0/icons/filen.svg
+bills_logo_firebase: simple-icons@14.15.0/icons/firebase.svg
+bills_logo_flightaware: simple-icons@14.15.0/icons/flightaware.svg
+bills_logo_floatplane: simple-icons@14.15.0/icons/floatplane.svg
+bills_logo_framer: simple-icons@14.15.0/icons/framer.svg
+bills_logo_freepik: simple-icons@14.15.0/icons/freepik.svg
+bills_logo_fsecure: simple-icons@14.15.0/icons/fsecure.svg
+bills_logo_fubo: simple-icons@14.15.0/icons/fubo.svg
+bills_logo_gaanaplus: https://gaana.com (site icon via Google S2)
+bills_logo_gamemaker: simple-icons@14.15.0/icons/gamemaker.svg
+bills_logo_geeksforgeeks: simple-icons@14.15.0/icons/geeksforgeeks.svg
+bills_logo_gemini: @lobehub/icons-static-svg@1.65.0/icons/gemini-color.svg
+bills_logo_ghost: simple-icons@14.15.0/icons/ghost.svg
+bills_logo_github: @lobehub/icons-static-svg@1.65.0/icons/github.svg
+bills_logo_githubcopilot: @lobehub/icons-static-svg@1.65.0/icons/githubcopilot.svg
+bills_logo_gitkraken: simple-icons@14.15.0/icons/gitkraken.svg
+bills_logo_gitlab: simple-icons@14.15.0/icons/gitlab.svg
+bills_logo_glide: simple-icons@14.15.0/icons/glide.svg
+bills_logo_godaddy: simple-icons@14.15.0/icons/godaddy.svg
+bills_logo_google: @lobehub/icons-static-svg@1.65.0/icons/google-color.svg
+bills_logo_googlecloud: simple-icons@14.15.0/icons/googlecloud.svg
+bills_logo_googlemeet: simple-icons@14.15.0/icons/googlemeet.svg
+bills_logo_googleplay: simple-icons@14.15.0/icons/googleplay.svg
+bills_logo_grammarly: simple-icons@14.15.0/icons/grammarly.svg
+bills_logo_greatlearning: simple-icons@14.15.0/icons/greatlearning.svg
+bills_logo_grok: @lobehub/icons-static-svg@1.65.0/icons/grok.svg
+bills_logo_gumroad: simple-icons@14.15.0/icons/gumroad.svg
+bills_logo_gusto: simple-icons@14.15.0/icons/gusto.svg
+bills_logo_hackerrank: simple-icons@14.15.0/icons/hackerrank.svg
+bills_logo_hasura: simple-icons@14.15.0/icons/hasura.svg
+bills_logo_hbomax: simple-icons@14.15.0/icons/hbomax.svg
+bills_logo_headspace: simple-icons@14.15.0/icons/headspace.svg
+bills_logo_healthifyme: https://healthifyme.com (site icon via Google S2)
+bills_logo_hellofresh: simple-icons@14.15.0/icons/hellofresh.svg
+bills_logo_helpscout: simple-icons@14.15.0/icons/helpscout.svg
+bills_logo_heroku: simple-icons@14.15.0/icons/heroku.svg
+bills_logo_hetzner: simple-icons@14.15.0/icons/hetzner.svg
+bills_logo_hevy: simple-icons@14.15.0/icons/hevy.svg
+bills_logo_hey: simple-icons@14.15.0/icons/hey.svg
+bills_logo_hoichoi: https://hoichoi.tv (site icon via Google S2)
+bills_logo_hootsuite: simple-icons@14.15.0/icons/hootsuite.svg
+bills_logo_hostinger: simple-icons@14.15.0/icons/hostinger.svg
+bills_logo_hotjar: simple-icons@14.15.0/icons/hotjar.svg
+bills_logo_hubspot: simple-icons@14.15.0/icons/hubspot.svg
+bills_logo_huggingface: @lobehub/icons-static-svg@1.65.0/icons/huggingface-color.svg
+bills_logo_icons8: simple-icons@14.15.0/icons/icons8.svg
+bills_logo_ideogram: @lobehub/icons-static-svg@1.65.0/icons/ideogram.svg
+bills_logo_ifttt: simple-icons@14.15.0/icons/ifttt.svg
+bills_logo_iheartradio: simple-icons@14.15.0/icons/iheartradio.svg
+bills_logo_inoreader: simple-icons@14.15.0/icons/inoreader.svg
+bills_logo_insomnia: simple-icons@14.15.0/icons/insomnia.svg
+bills_logo_instapaper: simple-icons@14.15.0/icons/instapaper.svg
+bills_logo_intellijidea: simple-icons@14.15.0/icons/intellijidea.svg
+bills_logo_intercom: simple-icons@14.15.0/icons/intercom.svg
+bills_logo_ionos: simple-icons@14.15.0/icons/ionos.svg
+bills_logo_itvx: simple-icons@14.15.0/icons/itvx.svg
+bills_logo_jetbrains: simple-icons@14.15.0/icons/jetbrains.svg
+bills_logo_jio: https://jio.com (site icon via Google S2)
+bills_logo_jiocloud: https://jiocloud.com (site icon via Google S2)
+bills_logo_jiosaavnpro: https://jiosaavn.com (site icon via Google S2)
+bills_logo_jiotvpremium: https://jiotv.com (site icon via Google S2)
+bills_logo_jira: simple-icons@14.15.0/icons/jira.svg
+bills_logo_kagi: simple-icons@14.15.0/icons/kagi.svg
+bills_logo_kahoot: simple-icons@14.15.0/icons/kahoot.svg
+bills_logo_kakaotalk: simple-icons@14.15.0/icons/kakaotalk.svg
+bills_logo_kaspersky: simple-icons@14.15.0/icons/kaspersky.svg
+bills_logo_keeper: simple-icons@14.15.0/icons/keeper.svg
+bills_logo_kimi: @lobehub/icons-static-svg@1.65.0/icons/kimi-color.svg
+bills_logo_kinsta: simple-icons@14.15.0/icons/kinsta.svg
+bills_logo_kit: simple-icons@14.15.0/icons/kit.svg
+bills_logo_kling: @lobehub/icons-static-svg@1.65.0/icons/kling-color.svg
+bills_logo_kofi: simple-icons@14.15.0/icons/kofi.svg
+bills_logo_komoot: simple-icons@14.15.0/icons/komoot.svg
+bills_logo_lastpass: simple-icons@14.15.0/icons/lastpass.svg
+bills_logo_linear: simple-icons@14.15.0/icons/linear.svg
+bills_logo_linktree: simple-icons@14.15.0/icons/linktree.svg
+bills_logo_loom: simple-icons@14.15.0/icons/loom.svg
+bills_logo_lottiefiles: simple-icons@14.15.0/icons/lottiefiles.svg
+bills_logo_lovable: @lobehub/icons-static-svg@1.65.0/icons/lovable-color.svg
+bills_logo_mailchimp: simple-icons@14.15.0/icons/mailchimp.svg
+bills_logo_mailgun: simple-icons@14.15.0/icons/mailgun.svg
+bills_logo_make: @lobehub/icons-static-svg@1.65.0/icons/make-color.svg
+bills_logo_malwarebytes: simple-icons@14.15.0/icons/malwarebytes.svg
+bills_logo_manoramamax: https://manoramamax.com (site icon via Google S2)
+bills_logo_manus: @lobehub/icons-static-svg@1.65.0/icons/manus.svg
+bills_logo_mapbox: simple-icons@14.15.0/icons/mapbox.svg
+bills_logo_mcafee: simple-icons@14.15.0/icons/mcafee.svg
+bills_logo_mediafire: simple-icons@14.15.0/icons/mediafire.svg
+bills_logo_medium: simple-icons@14.15.0/icons/medium.svg
+bills_logo_meetup: simple-icons@14.15.0/icons/meetup.svg
+bills_logo_mega: simple-icons@14.15.0/icons/mega.svg
+bills_logo_meituan: simple-icons@14.15.0/icons/meituan.svg
+bills_logo_meta: @lobehub/icons-static-svg@1.65.0/icons/meta-color.svg
+bills_logo_microsoft365: https://microsoft.com (site icon via Google S2)
+bills_logo_microsoft: https://microsoft.com (site icon via Google S2)
+bills_logo_midjourney: @lobehub/icons-static-svg@1.65.0/icons/midjourney.svg
+bills_logo_milanote: simple-icons@14.15.0/icons/milanote.svg
+bills_logo_minimax: @lobehub/icons-static-svg@1.65.0/icons/minimax-color.svg
+bills_logo_miro: simple-icons@14.15.0/icons/miro.svg
+bills_logo_mistral: @lobehub/icons-static-svg@1.65.0/icons/mistral-color.svg
+bills_logo_mixcloud: simple-icons@14.15.0/icons/mixcloud.svg
+bills_logo_mixpanel: simple-icons@14.15.0/icons/mixpanel.svg
+bills_logo_moneycontrolpro: https://moneycontrol.com (site icon via Google S2)
+bills_logo_monzo: simple-icons@14.15.0/icons/monzo.svg
+bills_logo_mubi: simple-icons@14.15.0/icons/mubi.svg
+bills_logo_mullvad: simple-icons@14.15.0/icons/mullvad.svg
+bills_logo_mural: simple-icons@14.15.0/icons/mural.svg
+bills_logo_n26: simple-icons@14.15.0/icons/n26.svg
+bills_logo_n8n: @lobehub/icons-static-svg@1.65.0/icons/n8n-color.svg
+bills_logo_namecheap: simple-icons@14.15.0/icons/namecheap.svg
+bills_logo_nebula: simple-icons@14.15.0/icons/nebula.svg
+bills_logo_netlify: simple-icons@14.15.0/icons/netlify.svg
+bills_logo_newrelic: simple-icons@14.15.0/icons/newrelic.svg
+bills_logo_nextcloud: simple-icons@14.15.0/icons/nextcloud.svg
+bills_logo_nextdns: simple-icons@14.15.0/icons/nextdns.svg
+bills_logo_nexusmods: simple-icons@14.15.0/icons/nexusmods.svg
+bills_logo_ngrok: simple-icons@14.15.0/icons/ngrok.svg
+bills_logo_nordvpn: simple-icons@14.15.0/icons/nordvpn.svg
+bills_logo_notebooklm: @lobehub/icons-static-svg@1.65.0/icons/notebooklm.svg
+bills_logo_notion: https://notion.so (site icon via Google S2)
+bills_logo_nounproject: simple-icons@14.15.0/icons/nounproject.svg
+bills_logo_npm: simple-icons@14.15.0/icons/npm.svg
+bills_logo_o2: simple-icons@14.15.0/icons/o2.svg
+bills_logo_odoo: simple-icons@14.15.0/icons/odoo.svg
+bills_logo_okcupid: simple-icons@14.15.0/icons/okcupid.svg
+bills_logo_okta: simple-icons@14.15.0/icons/okta.svg
+bills_logo_oliveboard: https://oliveboard.in (site icon via Google S2)
+bills_logo_onlyfans: simple-icons@14.15.0/icons/onlyfans.svg
+bills_logo_onlyoffice: simple-icons@14.15.0/icons/onlyoffice.svg
+bills_logo_onstar: simple-icons@14.15.0/icons/onstar.svg
+bills_logo_openai: @lobehub/icons-static-svg@1.65.0/icons/openai.svg
+bills_logo_openrouter: @lobehub/icons-static-svg@1.65.0/icons/openrouter.svg
+bills_logo_ottplaypremium: https://ottplay.com (site icon via Google S2)
+bills_logo_owncloud: simple-icons@14.15.0/icons/owncloud.svg
+bills_logo_packt: simple-icons@14.15.0/icons/packt.svg
+bills_logo_pagerduty: simple-icons@14.15.0/icons/pagerduty.svg
+bills_logo_pandora: simple-icons@14.15.0/icons/pandora.svg
+bills_logo_paramountplus: simple-icons@14.15.0/icons/paramountplus.svg
+bills_logo_patreon: simple-icons@14.15.0/icons/patreon.svg
+bills_logo_peloton: simple-icons@14.15.0/icons/peloton.svg
+bills_logo_penpot: simple-icons@14.15.0/icons/penpot.svg
+bills_logo_perplexity: @lobehub/icons-static-svg@1.65.0/icons/perplexity-color.svg
+bills_logo_phind: @lobehub/icons-static-svg@1.65.0/icons/phind.svg
+bills_logo_photobucket: simple-icons@14.15.0/icons/photobucket.svg
+bills_logo_physicswallah: https://pw.live (site icon via Google S2)
+bills_logo_picsart: simple-icons@14.15.0/icons/picsart.svg
+bills_logo_pika: @lobehub/icons-static-svg@1.65.0/icons/pika.svg
+bills_logo_pingdom: simple-icons@14.15.0/icons/pingdom.svg
+bills_logo_pixlr: simple-icons@14.15.0/icons/pixlr.svg
+bills_logo_pixverse: @lobehub/icons-static-svg@1.65.0/icons/pixverse-color.svg
+bills_logo_planetscale: simple-icons@14.15.0/icons/planetscale.svg
+bills_logo_playstation: simple-icons@14.15.0/icons/playstation.svg
+bills_logo_plesk: simple-icons@14.15.0/icons/plesk.svg
+bills_logo_pluralsight: simple-icons@14.15.0/icons/pluralsight.svg
+bills_logo_poe: @lobehub/icons-static-svg@1.65.0/icons/poe-color.svg
+bills_logo_porkbun: simple-icons@14.15.0/icons/porkbun.svg
+bills_logo_posthog: simple-icons@14.15.0/icons/posthog.svg
+bills_logo_postman: simple-icons@14.15.0/icons/postman.svg
+bills_logo_prezi: simple-icons@14.15.0/icons/prezi.svg
+bills_logo_primevideo: https://primevideo.com (site icon via Google S2)
+bills_logo_prisma: simple-icons@14.15.0/icons/prisma.svg
+bills_logo_privateinternetaccess: simple-icons@14.15.0/icons/privateinternetaccess.svg
+bills_logo_proton: simple-icons@14.15.0/icons/proton.svg
+bills_logo_protondrive: simple-icons@14.15.0/icons/protondrive.svg
+bills_logo_protonmail: simple-icons@14.15.0/icons/protonmail.svg
+bills_logo_protonvpn: simple-icons@14.15.0/icons/protonvpn.svg
+bills_logo_pycharm: simple-icons@14.15.0/icons/pycharm.svg
+bills_logo_quickbooks: simple-icons@14.15.0/icons/quickbooks.svg
+bills_logo_quizlet: simple-icons@14.15.0/icons/quizlet.svg
+bills_logo_qwen: @lobehub/icons-static-svg@1.65.0/icons/qwen-color.svg
+bills_logo_railway: @lobehub/icons-static-svg@1.65.0/icons/railway.svg
+bills_logo_raycast: simple-icons@14.15.0/icons/raycast.svg
+bills_logo_recraft: @lobehub/icons-static-svg@1.65.0/icons/recraft.svg
+bills_logo_render: simple-icons@14.15.0/icons/render.svg
+bills_logo_replicate: @lobehub/icons-static-svg@1.65.0/icons/replicate.svg
+bills_logo_replit: @lobehub/icons-static-svg@1.65.0/icons/replit-color.svg
+bills_logo_rescuetime: simple-icons@14.15.0/icons/rescuetime.svg
+bills_logo_resend: simple-icons@14.15.0/icons/resend.svg
+bills_logo_retool: simple-icons@14.15.0/icons/retool.svg
+bills_logo_revolut: simple-icons@14.15.0/icons/revolut.svg
+bills_logo_rive: simple-icons@14.15.0/icons/rive.svg
+bills_logo_roamresearch: simple-icons@14.15.0/icons/roamresearch.svg
+bills_logo_roll20: simple-icons@14.15.0/icons/roll20.svg
+bills_logo_roon: simple-icons@14.15.0/icons/roon.svg
+bills_logo_runway: @lobehub/icons-static-svg@1.65.0/icons/runway.svg
+bills_logo_salesforce: simple-icons@14.15.0/icons/salesforce.svg
+bills_logo_samsclub: simple-icons@14.15.0/icons/samsclub.svg
+bills_logo_sanity: simple-icons@14.15.0/icons/sanity.svg
+bills_logo_sap: simple-icons@14.15.0/icons/sap.svg
+bills_logo_saucelabs: simple-icons@14.15.0/icons/saucelabs.svg
+bills_logo_scribd: simple-icons@14.15.0/icons/scribd.svg
+bills_logo_semrush: simple-icons@14.15.0/icons/semrush.svg
+bills_logo_sendgrid: simple-icons@14.15.0/icons/sendgrid.svg
+bills_logo_sentry: simple-icons@14.15.0/icons/sentry.svg
+bills_logo_setapp: simple-icons@14.15.0/icons/setapp.svg
+bills_logo_shopify: simple-icons@14.15.0/icons/shopify.svg
+bills_logo_showtime: simple-icons@14.15.0/icons/showtime.svg
+bills_logo_shutterstock: simple-icons@14.15.0/icons/shutterstock.svg
+bills_logo_similarweb: simple-icons@14.15.0/icons/similarweb.svg
+bills_logo_simplelogin: simple-icons@14.15.0/icons/simplelogin.svg
+bills_logo_sketch: simple-icons@14.15.0/icons/sketch.svg
+bills_logo_sketchup: simple-icons@14.15.0/icons/sketchup.svg
+bills_logo_skillshare: simple-icons@14.15.0/icons/skillshare.svg
+bills_logo_slack: simple-icons@14.15.0/icons/slack.svg
+bills_logo_smugmug: simple-icons@14.15.0/icons/smugmug.svg
+bills_logo_snowflake: @lobehub/icons-static-svg@1.65.0/icons/snowflake-color.svg
+bills_logo_snyk: simple-icons@14.15.0/icons/snyk.svg
+bills_logo_socialblade: simple-icons@14.15.0/icons/socialblade.svg
+bills_logo_sonarcloud: simple-icons@14.15.0/icons/sonarcloud.svg
+bills_logo_sonyliv: https://sonyliv.com (site icon via Google S2)
+bills_logo_splunk: simple-icons@14.15.0/icons/splunk.svg
+bills_logo_spreaker: simple-icons@14.15.0/icons/spreaker.svg
+bills_logo_squarespace: simple-icons@14.15.0/icons/squarespace.svg
+bills_logo_stackblitz: simple-icons@14.15.0/icons/stackblitz.svg
+bills_logo_starz: simple-icons@14.15.0/icons/starz.svg
+bills_logo_strava: simple-icons@14.15.0/icons/strava.svg
+bills_logo_streamlabs: simple-icons@14.15.0/icons/streamlabs.svg
+bills_logo_substack: simple-icons@14.15.0/icons/substack.svg
+bills_logo_sunnxt: https://sunnxt.com (site icon via Google S2)
+bills_logo_suno: @lobehub/icons-static-svg@1.65.0/icons/suno.svg
+bills_logo_supabase: simple-icons@14.15.0/icons/supabase.svg
+bills_logo_surfshark: simple-icons@14.15.0/icons/surfshark.svg
+bills_logo_surveymonkey: simple-icons@14.15.0/icons/surveymonkey.svg
+bills_logo_symbolab: simple-icons@14.15.0/icons/symbolab.svg
+bills_logo_tailscale: simple-icons@14.15.0/icons/tailscale.svg
+bills_logo_tataplay: https://tataplay.com (site icon via Google S2)
+bills_logo_tataplaybinge: https://tataplay.com (site icon via Google S2)
+bills_logo_teamviewer: simple-icons@14.15.0/icons/teamviewer.svg
+bills_logo_techcrunch: simple-icons@14.15.0/icons/techcrunch.svg
+bills_logo_termius: simple-icons@14.15.0/icons/termius.svg
+bills_logo_testbookpass: https://testbook.com (site icon via Google S2)
+bills_logo_theeconomictimes: https://economicTimes.indiatimes.com (site icon via Google S2)
+bills_logo_theguardian: simple-icons@14.15.0/icons/theguardian.svg
+bills_logo_thehindu: https://thehindu.com (site icon via Google S2)
+bills_logo_thewashingtonpost: simple-icons@14.15.0/icons/thewashingtonpost.svg
+bills_logo_ticktick: simple-icons@14.15.0/icons/ticktick.svg
+bills_logo_tidal: simple-icons@14.15.0/icons/tidal.svg
+bills_logo_timesofindiaplus: https://timesofindia.indiatimes.com (site icon via Google S2)
+bills_logo_timesprime: https://timesprime.com (site icon via Google S2)
+bills_logo_tinder: simple-icons@14.15.0/icons/tinder.svg
+bills_logo_todoist: simple-icons@14.15.0/icons/todoist.svg
+bills_logo_toggltrack: simple-icons@14.15.0/icons/toggltrack.svg
+bills_logo_topazlabs: @lobehub/icons-static-svg@1.65.0/icons/topazlabs.svg
+bills_logo_tower: simple-icons@14.15.0/icons/tower.svg
+bills_logo_tradingview: https://tradingview.com (site icon via Google S2)
+bills_logo_trae: @lobehub/icons-static-svg@1.65.0/icons/trae-color.svg
+bills_logo_trainerroad: simple-icons@14.15.0/icons/trainerroad.svg
+bills_logo_travisci: simple-icons@14.15.0/icons/travisci.svg
+bills_logo_treehouse: simple-icons@14.15.0/icons/treehouse.svg
+bills_logo_trello: simple-icons@14.15.0/icons/trello.svg
+bills_logo_trendmicro: simple-icons@14.15.0/icons/trendmicro.svg
+bills_logo_twilio: simple-icons@14.15.0/icons/twilio.svg
+bills_logo_twitch: simple-icons@14.15.0/icons/twitch.svg
+bills_logo_typeform: simple-icons@14.15.0/icons/typeform.svg
+bills_logo_udacity: simple-icons@14.15.0/icons/udacity.svg
+bills_logo_udio: @lobehub/icons-static-svg@1.65.0/icons/udio-color.svg
+bills_logo_unacademy: https://unacademy.com (site icon via Google S2)
+bills_logo_upstash: simple-icons@14.15.0/icons/upstash.svg
+bills_logo_v0: @lobehub/icons-static-svg@1.65.0/icons/v0.svg
+bills_logo_vedantu: https://vedantu.com (site icon via Google S2)
+bills_logo_veed: simple-icons@14.15.0/icons/veed.svg
+bills_logo_vercel: @lobehub/icons-static-svg@1.65.0/icons/vercel.svg
+bills_logo_verizon: simple-icons@14.15.0/icons/verizon.svg
+bills_logo_viaplay: simple-icons@14.15.0/icons/viaplay.svg
+bills_logo_vidu: @lobehub/icons-static-svg@1.65.0/icons/vidu-color.svg
+bills_logo_vimeo: simple-icons@14.15.0/icons/vimeo.svg
+bills_logo_virginmedia: simple-icons@14.15.0/icons/virginmedia.svg
+bills_logo_vmware: simple-icons@14.15.0/icons/vmware.svg
+bills_logo_vodafone: simple-icons@14.15.0/icons/vodafone.svg
+bills_logo_vonage: simple-icons@14.15.0/icons/vonage.svg
+bills_logo_vsco: simple-icons@14.15.0/icons/vsco.svg
+bills_logo_vultr: simple-icons@14.15.0/icons/vultr.svg
+bills_logo_vyond: simple-icons@14.15.0/icons/vyond.svg
+bills_logo_warp: simple-icons@14.15.0/icons/warp.svg
+bills_logo_wasabi: simple-icons@14.15.0/icons/wasabi.svg
+bills_logo_wattpad: simple-icons@14.15.0/icons/wattpad.svg
+bills_logo_webex: simple-icons@14.15.0/icons/webex.svg
+bills_logo_webflow: simple-icons@14.15.0/icons/webflow.svg
+bills_logo_webstorm: simple-icons@14.15.0/icons/webstorm.svg
+bills_logo_webtoon: simple-icons@14.15.0/icons/webtoon.svg
+bills_logo_wetransfer: simple-icons@14.15.0/icons/wetransfer.svg
+bills_logo_windsurf: @lobehub/icons-static-svg@1.65.0/icons/windsurf.svg
+bills_logo_wix: simple-icons@14.15.0/icons/wix.svg
+bills_logo_wondersharefilmora: simple-icons@14.15.0/icons/wondersharefilmora.svg
+bills_logo_woocommerce: simple-icons@14.15.0/icons/woocommerce.svg
+bills_logo_wpengine: simple-icons@14.15.0/icons/wpengine.svg
+bills_logo_x: simple-icons@14.15.0/icons/x.svg
+bills_logo_xero: simple-icons@14.15.0/icons/xero.svg
+bills_logo_youtubemusic: simple-icons@14.15.0/icons/youtubemusic.svg
+bills_logo_youtubetv: simple-icons@14.15.0/icons/youtubetv.svg
+bills_logo_zapier: @lobehub/icons-static-svg@1.65.0/icons/zapier-color.svg
+bills_logo_zee5: https://zee5.com (site icon via Google S2)
+bills_logo_zendesk: simple-icons@14.15.0/icons/zendesk.svg
+bills_logo_zeptopass: https://zeptonow.com (site icon via Google S2)
+bills_logo_zhipu: @lobehub/icons-static-svg@1.65.0/icons/zhipu-color.svg
+bills_logo_zoom: simple-icons@14.15.0/icons/zoom.svg
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Card fronts
+Issuer product photos identify the selected variant. Designs and marks belong to the respective issuers.
+axis_ace: https://www.axis.bank.in/images/default-source/creditcard/webp/ace.webp
+axis_airtel: https://www.axis.bank.in/images/default-source/creditcard/webp/airtel.webp
+axis_atlas: https://www.axis.bank.in/images/default-source/creditcard/webp/atlas.webp
+axis_flipkart: https://www.axis.bank.in/images/default-source/creditcard/webp/flipkart.webp
+axis_magnus: https://www.axis.bank.in/images/default-source/creditcard/webp/magnus.webp
+axis_neo: https://www.axis.bank.in/images/default-source/creditcard/webp/neo.webp
+axis_privilege: https://www.axis.bank.in/images/default-source/creditcard/webp/privilege.webp
+axis_reserve: https://www.axis.bank.in/images/default-source/creditcard/webp/reserve.webp
+axis_select: https://www.axis.bank.in/images/default-source/creditcard/webp/select.webp
+icici_coral: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/coral.webp
+icici_emeralde: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/emeralde.webp
+icici_hpcl: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/hpcl-supersaver.webp
+icici_mmt: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/mmt-1.webp
+icici_platinum: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/platinum-chip.webp
+icici_rubyx: https://www.icicibank.com/content/dam/icicibank-revamp/credit-card/desktop/rubyx.webp
+icici_amazon: https://www.icicibank.com/content/dam/icicibank/india/managed-assets/revamp-page-images/cards/amazon/amazon-card-banner.webp
+icici_times_black: https://www.icicibank.com/content/dam/icicibank/india/managed-assets/revamp-page-images/cards/credit-card/times-black-banner.webp
+icici_sapphiro: https://www.icicibank.com/content/dam/icicibank/india/managed-assets/revamp-page-images/cards/sapphiro-credit-card/sapphiro-desktop.webp
+idfc_millennia: https://www.idfcfirst.bank.in/content/dam/idfcfirstbank/images/cc-landing-nobs/MILLENNIA-2x-credit-card-image-updated.webp
+idfc_select: https://www.idfcfirst.bank.in/content/dam/idfcfirstbank/images/cc-landing-nobs/SELECT-2x-credit-card-image-updated.webp
+idfc_wealth: https://www.idfcfirst.bank.in/content/dam/idfcfirstbank/images/cc-landing-nobs/WEALTH-2x-credit-card-image-updated.webp
+amex_gold: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Gold_Card.png
+amex_mrcc: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Membership_Rewards_Card.png
+amex_platinum_charge: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Platinum_Card.png
+amex_platinum_reserve: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Platinum_Reserve_Card.png
+amex_plat_travel: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Platinum_Travel_Card.png
+amex_smartearn: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/en_in-smart-earn-credit-card.png

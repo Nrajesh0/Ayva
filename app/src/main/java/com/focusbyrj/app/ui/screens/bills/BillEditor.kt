@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -95,6 +96,8 @@ internal fun BillEditor(
     var linkedCard by rememberSaveable { mutableStateOf(original?.linkedCard) }
     var billingCardLabel by rememberSaveable { mutableStateOf(linkedCardName) }
     var due by rememberSaveable { mutableStateOf(initialDate?.toString().orEmpty()) }
+    var statementDays by rememberSaveable { mutableStateOf(original?.statementDays) }
+    var showStatement by rememberSaveable { mutableStateOf(false) }
     var repeat by rememberSaveable { mutableStateOf(startRepeat.name) }
     var showMore by rememberSaveable { mutableStateOf(false) }
     val currency = startCurrency
@@ -120,7 +123,8 @@ internal fun BillEditor(
     val creditOrBill = kind != BillKind.CARD || cardType == SavedCardType.CREDIT.name
     val date = if (creditOrBill) due.takeIf { it.isNotEmpty() }?.let(LocalDate::parse) else null
     val chosenRepeat = BillRepeat.valueOf(repeat)
-    val snapshot = listOf(title, bank, cardType, lastFour, design, product, trial, autoPay, service, linkedCard, due, repeat, currency, amount, installments, alreadyPaid, endDate,
+    val window = statementDays.takeIf { creditOrBill && chosenRepeat == BillRepeat.MONTHLY && date != null }
+    val snapshot = listOf(statementDays, title, bank, cardType, lastFour, design, product, trial, autoPay, service, linkedCard, due, repeat, currency, amount, installments, alreadyPaid, endDate,
         total, leads.sorted().joinToString(","), time).joinToString("\u0001")
     val savedInputs = rememberSaveable { snapshot }
     LaunchedEffect(snapshot) { error = null }
@@ -149,7 +153,7 @@ internal fun BillEditor(
             parseBillAmount(amount, currency) ?: error("Enter a valid amount.")
         } else null
         val newTotal = if (kind == BillKind.EMI && total.isNotBlank()) parseBillAmount(total, currency) ?: error("Enter a valid total.") else null
-        val changedDate = original == null || date != initialDate || chosenRepeat != startRepeat || original.previouslyPaid != paid
+        val changedDate = original == null || original.statementDays != window || date != initialDate || chosenRepeat != startRepeat || original.previouslyPaid != paid
         val number = when {
             original == null -> paid
             !changedDate -> original.startNumber
@@ -167,6 +171,7 @@ internal fun BillEditor(
                 creditOrBill && date != null && it >= number && (!changedDate || it != number)
             },
             linkedCard = linkedCard, cardType = SavedCardType.valueOf(cardType),
+            statementDays = window,
             start = if (changedDate) date else original?.start, repeat = chosenRepeat, startNumber = number,
             amount = if (kind == BillKind.SUBSCRIPTION && original != null) original.amount else price,
             renewalPrices = if (kind == BillKind.SUBSCRIPTION && original != null && price != null &&
@@ -286,7 +291,13 @@ internal fun BillEditor(
             if (kind == BillKind.SUBSCRIPTION) {
                 BillSwitch("Free trial", trial, { trial = it }, "Remind me before the first charge")
             }
+            if (kind == BillKind.CARD && creditOrBill) {
+                EditorOption("Estimate from statement",
+                    window?.let { "Monthly · $it days after billing" } ?: "I only know my billing date",
+                    { showStatement = true }, icon = { Icon(Icons.Default.Schedule, null) })
+            }
             val dateTitle = when {
+                window != null && (next?.isEstimated != false || date != initialDate || window != original?.statementDays) -> "Estimated due date"
                 trial -> "Trial ends / first charge"
                 kind == BillKind.SUBSCRIPTION -> "Next renewal"
                 kind == BillKind.CARD && original != null -> "Next & future due dates"
@@ -295,7 +306,11 @@ internal fun BillEditor(
             if (creditOrBill) EditorOption(dateTitle,
                 date?.let(::shortBillDate) ?: if (kind == BillKind.CARD) "Optional" else "Choose a date",
                 { showDate = true }, icon = { Icon(Icons.Default.CalendarToday, null) })
-            if (kind == BillKind.BILL || kind == BillKind.CARD && date != null) {
+            if (window != null) {
+                Text("Check each statement. Setting a due date manually replaces the estimate for future bills.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (kind == BillKind.BILL || kind == BillKind.CARD && date != null && window == null) {
                 RepeatOptions(listOf(BillRepeat.ONCE, BillRepeat.WEEKLY, BillRepeat.MONTHLY, BillRepeat.YEARLY), chosenRepeat) {
                     repeat = it.name
                 }
@@ -362,6 +377,10 @@ internal fun BillEditor(
 
     if (showBank) BankPicker(bank, { showBank = false }) {
         if (bank != it) {
+            if (statementDays != null) {
+                statementDays = null
+                due = ""
+            }
             if (title.isBlank() || title == bank || CardArts.forBank(bank).any { preset -> preset.name == title }) title = it
             product = ""
         }
@@ -396,7 +415,19 @@ internal fun BillEditor(
             }
         }
     }
+    if (showStatement) {
+        val existing = if (window != null && date == initialDate && original != null && original.statementDays == window) {
+            original.start?.minusDays(window.toLong())?.plusMonths(((initialNumber ?: original.startNumber) - original.startNumber).toLong())
+        } else window?.let { date?.minusDays(it.toLong()) }
+        StatementDialog(bank, existing, window, today, { showStatement = false }) { statement, days ->
+            due = statementDue(statement, days).toString()
+            statementDays = days
+            repeat = BillRepeat.MONTHLY.name
+            showStatement = false
+        }
+    }
     if (showDate) BillDateDialog(date, kind == BillKind.CARD, { showDate = false }) {
+        statementDays = null
         due = it?.toString().orEmpty()
         showDate = false
     }
@@ -662,7 +693,7 @@ private fun BankPicker(current: String, close: () -> Unit, select: (String) -> U
             SearchField(query, { query = it }, "Search banks")
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 9.dp)) {
                 items(banks.filter { it.contains(query.trim(), ignoreCase = true) }) { bank ->
-                    BillRow(bank, null, BillKind.CARD, { select(bank) })
+                    BillRow(bank, null, BillKind.CARD, { select(bank) }, issuer = bank)
                 }
                 item {
                     TextButton(onClick = { select(query.trim().take(60)) }) {
@@ -678,32 +709,51 @@ private fun BankPicker(current: String, close: () -> Unit, select: (String) -> U
 @Composable
 private fun ServicePicker(close: () -> Unit, select: (SubscriptionService?) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf(false) }
     BillPage("Choose a service", close) {
-        val results = SubscriptionCatalog.services.filter { it.matches(query) }
+        val popular = query.isBlank() && category == null
+        val results = remember(query, category) { SubscriptionCatalog.search(query, category) }
         Column(Modifier.padding(horizontal = 16.dp)) {
-            SearchField(query, { query = it }, "Search services")
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                item { TextButton(onClick = { select(null) }) { Text("+ Add a custom service") } }
-                if (query.isBlank()) {
-                    item { BillSection("Popular in India") }
-                    items(SubscriptionCatalog.popular.chunked(2)) { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { service ->
-                                Surface(Modifier.weight(1f).heightIn(min = 91.dp).clip(BillPanelShape)
-                                    .clickable { select(service) }, shape = BillPanelShape,
-                                    color = MaterialTheme.colorScheme.surface) {
-                                    Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        BillGlyph(BillKind.SUBSCRIPTION, service.id, service.name)
-                                        Text(service.name, modifier = Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelLarge)
+            SearchField(query, { query = it }, "Search services or categories")
+            Box {
+                TextButton(onClick = { expanded = true }) {
+                    Text(category ?: "All categories")
+                    Icon(Icons.Default.KeyboardArrowDown, "Choose category")
+                }
+                DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
+                    DropdownMenuItem(text = { Text("All categories") }, onClick = { category = null; expanded = false })
+                    SubscriptionCatalog.categories.forEach { (group, entries) ->
+                        DropdownMenuItem(text = { Text("$group (${entries.size})") },
+                            onClick = { category = group; expanded = false })
+                    }
+                }
+            }
+            key(query, category) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    item { TextButton(onClick = { select(null) }) { Text("+ Add a custom service") } }
+                    if (popular) {
+                        item { BillSection("Popular in India") }
+                        items(SubscriptionCatalog.popular.chunked(2)) { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { service ->
+                                    Surface(Modifier.weight(1f).heightIn(min = 91.dp).clip(BillPanelShape)
+                                        .clickable { select(service) }, shape = BillPanelShape,
+                                        color = MaterialTheme.colorScheme.surface) {
+                                        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            BillGlyph(BillKind.SUBSCRIPTION, service.id, service.name)
+                                            Text(service.name, modifier = Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelLarge)
+                                        }
                                     }
                                 }
                             }
                         }
+                        item { BillSection("All other services") }
                     }
-                    item { BillSection("More services") }
-                }
-                items(if (query.isBlank()) results.filterNot { it in SubscriptionCatalog.popular } else results, key = { it.id }) { service ->
-                    BillRow(service.name, null, BillKind.SUBSCRIPTION, { select(service) }, service = service.id)
+                    if (results.isEmpty()) item { Text("No services found") }
+                    items(results, key = { it.id }) { service ->
+                        BillRow(service.name, null, BillKind.SUBSCRIPTION, { select(service) }, service = service.id)
+                    }
                 }
             }
         }
@@ -714,4 +764,42 @@ private fun ServicePicker(close: () -> Unit, select: (SubscriptionService?) -> U
 private fun SearchField(query: String, update: (String) -> Unit, label: String) {
     OutlinedTextField(query, { update(it.take(60)) }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(label) }, leadingIcon = { Icon(Icons.Default.Search, null) })
+}
+
+@Composable
+private fun StatementDialog(bank: String, existing: LocalDate?, window: Int?, today: LocalDate,
+                            close: () -> Unit, apply: (LocalDate, Int) -> Unit) {
+    val hint = remember(bank) { paymentWindow(bank) }
+    var statement by rememberSaveable { mutableStateOf(existing?.toString()) }
+    var daysText by rememberSaveable { mutableStateOf((window ?: hint.days)?.toString().orEmpty()) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val issued = statement?.let(LocalDate::parse)
+    val days = daysText.toIntOrNull()?.takeIf { it in 1..60 }
+    val estimate = if (issued != null && days != null) statementDue(issued, days) else null
+    AlertDialog(onDismissRequest = close, title = { Text("Estimate monthly due dates") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            EditorOption("Bill generated on", issued?.let(::shortBillDate) ?: "Choose statement date",
+                { picking = true }, icon = { Icon(Icons.Default.CalendarToday, null) })
+            Text(hint.note, style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(daysText, { daysText = it.filter(Char::isDigit).take(2) },
+                label = { Text("Days after billing") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = daysText.isNotEmpty() && days == null)
+            if (days == null) Text("Enter 1 to 60 calendar days. The billing day is day zero.")
+            if (estimate != null) {
+                Text("Estimated due date · ${shortBillDate(estimate)}", style = MaterialTheme.typography.titleMedium)
+                if (estimate < today) Text("This estimate has already passed.", color = MaterialTheme.colorScheme.error)
+            }
+            Text("Check the due date on every statement. Your bank can change the payment window. Reminders use this estimate until you correct it.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }, confirmButton = {
+        TextButton(enabled = estimate != null && estimate.year in 1900..2199, onClick = {
+            if (issued != null && days != null) apply(issued, days)
+        }) { Text("Use estimate") }
+    }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+    if (picking) BillDateDialog(issued ?: today, false, { picking = false }) {
+        statement = it?.toString()
+        picking = false
+    }
 }

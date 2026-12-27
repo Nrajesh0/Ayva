@@ -59,19 +59,20 @@ class BillCalendarUiTest {
         }
         waitFor("₹1,116.00")
         compose.waitForIdle()
-        compose.runOnIdle {
+        fun capture(filename: String) = compose.runOnIdle {
             val root = view.rootView
             val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bitmap))
-            File("build/test-results/testDebugUnitTest/bills-calendar.png").apply {
+            File("build/test-results/testDebugUnitTest/$filename.png").apply {
                 parentFile!!.mkdirs()
                 outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             bitmap.recycle()
         }
+        capture("bills-calendar")
         compose.onNodeWithText("By date").performClick()
         compose.onNodeWithText("By amount").performClick()
-        compose.onNodeWithText("18").performClick()
+        compose.onNodeWithContentDescription("18 December 2026", substring = true).performClick()
         waitFor("Show full month")
         compose.onNodeWithText("Spotify").assertExists()
         compose.onNodeWithText("Show full month").performClick()
@@ -79,5 +80,20 @@ class BillCalendarUiTest {
         waitFor("January")
         compose.onNodeWithText("Back to this month").performClick()
         waitFor("December")
+
+        compose.runOnIdle { AppThemeManager.setThemeMode(app, ThemeMode.OLED) }
+        compose.onNodeWithText("4 unpaid", substring = true).assertIsDisplayed()
+        capture("bills-oled")
+        compose.onNodeWithContentDescription("18 December 2026", substring = true).performClick()
+        waitFor("Show full month")
+        compose.onNodeWithTag("bill-month-pages").performTouchInput { swipeLeft() }
+        waitFor("January")
+        waitFor("₹1,395.00")
+        compose.onNodeWithText("Show full month").assertDoesNotExist()
+        compose.onNodeWithText("6 unpaid", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("bill-month-pages").performTouchInput { swipeRight() }
+        waitFor("December")
+        waitFor("₹1,116.00")
+        compose.onNodeWithText("Back to this month").assertDoesNotExist()
     }
 }

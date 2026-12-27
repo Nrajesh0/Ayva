@@ -154,6 +154,7 @@ internal object BillsStore {
 
     private fun encodeBill(b: Bill) = JSONObject()
         .put("id", b.id).put("kind", b.kind.name).put("title", b.title)
+        .putOpt("statementDays", b.statementDays)
         .putOpt("start", b.start?.toString()).put("repeat", b.repeat.name).put("startNumber", b.startNumber)
         .put("bank", b.bank).put("cardType", b.cardType.name).put("lastFour", b.lastFour)
         .put("design", b.design).put("service", b.service).putOpt("linkedCard", b.linkedCard)
@@ -199,6 +200,7 @@ internal object BillsStore {
         }
         return Bill(
             id = o.getString("id"), kind = BillKind.valueOf(o.getString("kind")), title = o.getString("title"),
+            statementDays = if (o.isNull("statementDays")) null else o.getInt("statementDays"),
             start = if (o.isNull("start")) null else LocalDate.parse(o.getString("start")),
             repeat = BillRepeat.valueOf(o.getString("repeat")), startNumber = o.getInt("startNumber"),
             bank = o.getString("bank"), cardType = SavedCardType.valueOf(o.optString("cardType", "CREDIT")),
