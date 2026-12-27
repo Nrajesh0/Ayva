@@ -320,6 +320,7 @@ class SettingsVizagFooterTest {
                 PreferencesHubScreen(rememberNavController())
             }
         }
+        compose.onNodeWithContentDescription("Search settings").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText("Help & about").assertExists()
         compose.onNodeWithText("By Rj").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Made with ❤️ in Vizag").assertIsDisplayed()

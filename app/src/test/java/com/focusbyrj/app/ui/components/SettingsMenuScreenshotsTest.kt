@@ -13,7 +13,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
-import com.focusbyrj.app.ui.screens.PreferencesHubScreen
 import com.focusbyrj.app.ui.screens.SecurityScreen
 import com.focusbyrj.app.ui.screens.*
 import com.focusbyrj.app.ui.screens.notes.NotesViewModel
@@ -57,14 +56,6 @@ class SettingsMenuScreenshotsTest {
             FocusByRjTheme { content() }
         }
         compose.waitForIdle()
-    }
-
-    @Test fun mainSettings() {
-        render { PreferencesHubScreen(rememberNavController()) }
-        compose.onNodeWithContentDescription("Search settings").assertIsDisplayed()
-        capture("main-settings")
-        compose.onNodeWithText("By Rj").performScrollTo().assertIsDisplayed()
-        capture("main-settings-footer")
     }
 
     @Test fun security() {
@@ -126,6 +117,8 @@ class SettingsMenuScreenshotsTest {
     }
 
     private fun capture(name: String) {
+        // CI checks the screen semantics and does not publish these local review images.
+        if (System.getenv("CI") == "true") return
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         compose.runOnIdle { view.rootView.invalidate() }
