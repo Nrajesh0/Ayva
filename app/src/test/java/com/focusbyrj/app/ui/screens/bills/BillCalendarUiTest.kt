@@ -95,5 +95,12 @@ class BillCalendarUiTest {
         waitFor("December")
         waitFor("₹1,116.00")
         compose.onNodeWithText("Back to this month").assertDoesNotExist()
+        compose.onNodeWithTag("bills-list").performScrollToNode(hasText("EMIs & loans"))
+        compose.onNodeWithText("Manage bills").assertIsDisplayed()
+        compose.onNodeWithText("Subscriptions").assertHasClickAction()
+        capture("bills-agenda")
+        compose.runOnIdle { AppThemeManager.setThemeMode(app, ThemeMode.LIGHT) }
+        compose.waitForIdle()
+        capture("bills-agenda-light")
     }
 }

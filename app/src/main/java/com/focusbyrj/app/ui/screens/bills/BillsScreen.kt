@@ -28,6 +28,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
@@ -176,9 +178,9 @@ internal fun BillsScreen(
                 }
                 key(tab, searching) {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().testTag("bills-list"),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (tab == 0 && !searching) 0.dp else 8.dp),
                     ) {
                         if (searching) item("search") {
                             OutlinedTextField(query, { query = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true,
@@ -247,33 +249,39 @@ internal fun BillsScreen(
                         } else if (tab == 0 && page != null) {
                             val entries = if (selected == null) page.open else page.dueByDate[selected].orEmpty()
                             val receipts = if (selected == null) emptyList() else page.paidByDate[selected].orEmpty()
+                            val all = if (selected == null) page.carried + entries else entries
                             val ordered = when (sort) {
-                                BillSort.DATE -> entries
-                                BillSort.NAME -> entries.sortedBy { it.bill.title.lowercase() }
-                                BillSort.AMOUNT -> entries.sortedWith(compareBy<BillOccurrence> { it.bill.currency }.thenByDescending { it.amount })
+                                BillSort.DATE -> all
+                                BillSort.NAME -> all.sortedBy { it.bill.title.lowercase() }
+                                BillSort.AMOUNT -> all.sortedWith(compareBy<BillOccurrence> { it.bill.currency }.thenByDescending { it.amount })
                             }
-                            val overdue = if (selected == null) page.carried + ordered.filter { it.due < today } else emptyList()
-                            val upcoming = if (selected == null) ordered.filter { it.due >= today } else ordered
-                            if (overdue.isNotEmpty()) {
-                                item("overdue") { BillSection("Past due · ${overdue.size}") }
-                                items(overdue, key = { it.key }) { entry ->
-                                    CalendarRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) })
+                            val (overdue, upcoming) = ordered.partition { it.due < today }
+                            val sections = listOf("Past due" to overdue, "Upcoming" to upcoming)
+                            sections.forEachIndexed { section, (title, rows) ->
+                                if (rows.isEmpty()) return@forEachIndexed
+                                val first = section == 0 || overdue.isEmpty()
+                                item("heading-$title") {
+                                    CalendarHeading(selected?.let(::shortBillDate) ?: title, rows.size,
+                                        urgent = section == 0, sort = sort.takeIf { first && ordered.size > 1 }) { sort = it }
+                                }
+                                itemsIndexed(rows, key = { _, entry -> entry.key }) { index, entry ->
+                                    CalendarRow(entry, today, index, rows.size,
+                                        { open(entry.bill.id, entry.cycle) }, { complete(entry) })
                                 }
                             }
-                            item("upcoming") {
-                                CalendarHeading(selected?.let(::shortBillDate) ?: "Upcoming", sort) { sort = it }
+                            if (receipts.isNotEmpty()) {
+                                item("paid-heading") { CalendarHeading("Paid", receipts.size) }
+                                itemsIndexed(receipts, key = { _, payment -> "receipt-${payment.bill.id}-${payment.receipt.number}" }) { index, (bill, receipt) ->
+                                    CalendarPaymentRow(bill, "Paid ${shortBillDate(receipt.recorded)}", receipt.amount,
+                                        index, receipts.size, { open(bill.id, null) })
+                                }
                             }
-                            items(upcoming, key = { it.key }) { entry ->
-                                CalendarRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) })
-                            }
-                            items(receipts, key = { "receipt-${it.bill.id}-${it.receipt.number}" }) { (bill, receipt) ->
-                                BillRow(bill.title, "Paid ${shortBillDate(receipt.recorded)}", bill.kind, { open(bill.id, null) },
-                                    service = bill.service, value = receipt.amount?.let { billMoney(it, bill.currency) })
-                            }
-                            if (upcoming.isEmpty() && receipts.isEmpty()) item("no-dates") {
-                                Text(if (selected != null) "No bills on this date" else "No upcoming bills this month",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton(onClick = { selectTab(1) }) { Text("See upcoming dates") }
+                            if (ordered.isEmpty() && receipts.isEmpty()) item("no-dates") {
+                                Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (selected != null) "No bills on this date" else "No upcoming bills this month",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = { selectTab(1) }) { Text("See upcoming dates") }
+                                }
                             }
                         } else if (tab == 0 || agenda == null) {
                             item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -295,26 +303,11 @@ internal fun BillsScreen(
                         }
                         if (tab == 0) {
                             item("libraries") {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    BillKind.entries.forEach { kind ->
-                                        val count = records.count { it.kind == kind && !it.archived && !it.ended }
-                                        Column(Modifier.weight(if (kind == BillKind.SUBSCRIPTION) 1.35f else 1f)
-                                            .clip(BillPanelShape).background(MaterialTheme.colorScheme.surface)
-                                            .clickable { library(kind) }.padding(vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            BillGlyph(kind)
-                                            Text(if (kind == BillKind.EMI) "EMIs" else libraryTitle(kind),
-                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(count.toString(), style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                }
+                                BillLibraries(records, library)
                             }
                             val pinned = records.filter { it.kind == BillKind.CARD && it.pinned && !it.archived }.take(2)
                             if (pinned.isNotEmpty()) item("pinned") {
+                                CalendarHeading("Pinned cards", pinned.size)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     pinned.forEach { card ->
                                         BillCardFace(card, Modifier.weight(1f).height(96.dp).clip(BillPanelShape).clickable { open(card.id, null) },

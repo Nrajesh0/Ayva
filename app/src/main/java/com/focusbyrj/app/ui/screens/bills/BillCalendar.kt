@@ -242,12 +242,22 @@ private fun MonthGrid(data: BillMonth, today: LocalDate, selected: LocalDate?,
 internal enum class BillSort(val label: String) { DATE("By date"), AMOUNT("By amount"), NAME("By name") }
 
 @Composable
-internal fun CalendarHeading(title: String, sort: BillSort, change: (BillSort) -> Unit) {
+internal fun CalendarHeading(title: String, count: Int, urgent: Boolean = false,
+                             sort: BillSort? = null, change: (BillSort) -> Unit = {}) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (urgent) colors.error else colors.onSurface
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Box {
-            Surface(onClick = { menu = true }, shape = CircleShape, color = MaterialTheme.colorScheme.onSurface.copy(.06f)) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge,
+                color = ink, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Text(count.toString(), Modifier.background(ink.copy(.09f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+                color = if (urgent) ink else colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        }
+        if (sort != null) Box {
+            Surface(onClick = { menu = true }, shape = CircleShape, color = colors.onSurface.copy(.07f)) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(sort.label, style = MaterialTheme.typography.labelMedium)
                     Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
@@ -263,37 +273,78 @@ internal fun CalendarHeading(title: String, sort: BillSort, change: (BillSort) -
 }
 
 @Composable
-internal fun CalendarRow(item: BillOccurrence, today: LocalDate, open: () -> Unit, complete: () -> Unit) {
-    val bill = item.bill
+private fun LedgerRow(index: Int, count: Int, open: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val day = when (item.due) {
-        today -> "Today"
-        today.plusDays(1) -> "Tomorrow"
-        else -> item.due.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    val top = if (index == 0) 20.dp else 0.dp
+    val bottom = if (index == count - 1) 20.dp else 0.dp
+    val panel = if (colors.surface.luminance() < .4f) colors.onSurface.copy(.09f).compositeOver(colors.surface)
+        else colors.onSurface.copy(.045f).compositeOver(colors.surface)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(panel)) {
+        if (index > 0) HorizontalDivider(Modifier.padding(start = 64.dp, end = 14.dp),
+            thickness = .5.dp, color = colors.onSurface.copy(.12f))
+        Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 66.dp)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            content = content)
     }
-    val detail = listOfNotNull(when {
+}
+
+@Composable
+internal fun CalendarRow(item: BillOccurrence, today: LocalDate, index: Int, count: Int,
+                         open: () -> Unit, complete: () -> Unit) {
+    val bill = item.bill
+    val status = when {
         item.isEstimated -> "Estimated"
         item.isTrial -> "Trial ends"
         bill.autoPay && item.due < today -> "Check autopay"
-        item.due < today -> "Past due"
-        else -> day
-    } + ", " + item.due.format(DateTimeFormatter.ofPattern("d MMM")),
-        bill.lastFour.takeIf { it.isNotEmpty() }?.let { "•• $it" }, "Alerts off".takeIf { bill.leads.isEmpty() })
-    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        item.due < today -> "Overdue"
+        item.due == today -> "Today"
+        item.due == today.plusDays(1) -> "Tomorrow"
+        else -> item.due.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+    }
+    val date = item.due.format(DateTimeFormatter.ofPattern(if (item.due.year == today.year) "d MMM" else "d MMM yyyy"))
+    val detail = listOfNotNull("$status · $date", bill.lastFour.takeIf { it.isNotEmpty() }?.let { "•• $it" },
+        "Alerts off".takeIf { bill.leads.isEmpty() })
+    val manual = !bill.autoPay && !item.isTrial && (bill.kind == BillKind.CARD || bill.kind == BillKind.BILL)
+    CalendarPaymentRow(bill, detail.joinToString(" · "), item.amount, index, count, open,
+        urgent = item.due < today, complete = if (manual) complete else null)
+}
+
+@Composable
+internal fun CalendarPaymentRow(bill: Bill, detail: String, amount: Long?, index: Int, count: Int,
+                                open: () -> Unit, urgent: Boolean = false, complete: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    LedgerRow(index, count, open) {
         BillGlyph(bill.kind, bill.service, bill.title, 38, bill.bank)
         Column(Modifier.weight(1f)) {
             Text(bill.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(detail.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                color = if (item.due < today) colors.error else colors.onSurfaceVariant)
+            Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = if (urgent) colors.error else colors.onSurfaceVariant)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            item.amount?.let { Text(billMoney(it, bill.currency), fontWeight = FontWeight.SemiBold) }
-            if (!bill.autoPay && !item.isTrial && bill.kind in listOf(BillKind.CARD, BillKind.BILL)) {
-                Text("Mark paid", Modifier.clickable(onClick = complete).padding(vertical = 6.dp),
+        Column(Modifier.widthIn(max = 132.dp), horizontalAlignment = Alignment.End) {
+            Text(amount?.let { billMoney(it, bill.currency) } ?: "—", style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+            if (complete != null) {
+                Text("Mark paid", Modifier.clip(CircleShape).background(colors.primary.copy(.10f))
+                    .clickable(onClick = complete).padding(horizontal = 10.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium, color = colors.primary)
             }
+        }
+    }
+}
+
+@Composable
+internal fun BillLibraries(records: List<Bill>, library: (BillKind) -> Unit) {
+    Text("Manage bills", Modifier.padding(top = 24.dp, bottom = 12.dp),
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    BillKind.entries.forEachIndexed { index, kind ->
+        val count = records.count { it.kind == kind && !it.archived && !it.ended }
+        LedgerRow(index, BillKind.entries.size, { library(kind) }) {
+            BillGlyph(kind, size = 38)
+            Text(libraryTitle(kind), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(count.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Default.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
