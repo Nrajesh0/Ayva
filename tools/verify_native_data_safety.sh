@@ -44,3 +44,7 @@ ui_classes=com.focusbyrj.app.ui.TaskSheetBackDeviceTest,com.focusbyrj.app.ui.Qui
 run_test "$ui_classes" build/native-verification/editor-and-ui.txt
 adb shell am force-stop com.focusbyrj.app
 adb shell am start -W -n com.focusbyrj.app/.MainActivity > build/native-verification/cold-start.txt
+if [ "$sdk_level" -ge 33 ]; then
+  adb shell am force-stop com.focusbyrj.app
+  run_test com.focusbyrj.app.ui.BillsCaptureDeviceTest build/native-verification/bills-capture.txt
+fi
