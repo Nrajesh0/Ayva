@@ -33,7 +33,7 @@ CPU/memory while native lifecycle tests await asynchronous operations.
 
 Kotlin compiles inside the Gradle JVM, with a shared 4 GiB heap configured in
 `gradle.properties`. Cold release compilation exhausted the former separate
-2 GiB Kotlin daemon during CI lint. Keep CI worker counts at one and avoid
+2 GiB Kotlin daemon during CI lint. Keep APK assembly at one worker. Lint and each test group use up to two workers on separate runners. Avoid
 running lint, tests and APK optimization concurrently in the same checkout.
 Debug compilation alone does not verify release compilation or Android's
 bytecode verifier; retain the release and native emulator checks.
@@ -56,7 +56,25 @@ count is not test-case count: one file can contain multiple cases or SDK variant
 | `testDebugUnitTest` locally | The debug JVM suite, including Robolectric and applicable Compose/UI tests. Gradle may reuse up-to-date outputs when inputs have not changed. |
 | `check` / explicit test tasks | The checks wired to that task; inspect the Gradle task graph for the requested variant. Device tests need an emulator/device and an explicit instrumented test task or runner. |
 | GitHub pull request or manual validation | `validate.yml` runs source guards, `lintDebug`, the full debug JVM suite and debug/release APK assembly in parallel (ignoring doc-only changes). `native-validation.yml` runs native data-safety checks on API 31, 34, 35 and 36 emulators for PRs touching build/app/native inputs. |
-| Qualifying push to `main`/`master`, published-release event or manual release workflow | `release.yml` runs source guards, release intent check, debug/release lint, the debug JVM suite, `native-validation.yml`, and release APK assembly/signing in parallel before publication. Its push path filter is defined in the workflow. |
+| Qualifying push to `main`/`master`, published-release event or manual release workflow | `release.yml` runs source guards, release intent check, `lintRelease`, the debug JVM suite, `native-validation.yml`, and release APK assembly/signing in parallel before publication. Its push path filter is defined in the workflow. |
+
+The debug JVM suite runs in three parallel groups in both workflows. Each group
+uses a stable hash of the outer class name, so new classes are included automatically
+and nested classes stay together. All three groups must pass. This trades extra
+runner minutes for a shorter wait. To reproduce one group locally, run
+`./gradlew :app:testDebugUnitTest -PayvaUnitTestShard=0 -PayvaUnitTestShardCount=3`
+with index 0, 1 or 2. Omit both properties to run all classes.
+
+CI caches the instrumented Android jars separately from the Gradle dependency
+cache. The runtime preparation step checks every jar against
+`tools/robolectric.sha512`, including cache hits. When adding an SDK or upgrading
+Robolectric, match the versions in its DefaultSdkProvider and update the
+manifest using Maven Central's .jar.sha512 files. CI uses the verified
+directory offline so individual test classes never retry a failed download.
+
+There are no separate debug or release source directories. PRs lint the debug
+variant and releases lint the shipping variant. If variant-specific code is added,
+review which paths need both checks.
 
 Pull requests trigger `validate.yml` (and `native-validation.yml` when app/build/native inputs change), while `main`/`master` pushes run only `release.yml` so validation and emulator matrices do not run twice for the same push. Pure documentation PRs/pushes skip the Android workflows. Keep local edits scoped rather than running the full suite after every small change:
 

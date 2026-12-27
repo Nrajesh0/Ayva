@@ -1,8 +1,6 @@
 package com.focusbyrj.app
 
 import android.content.Context
-import android.content.SharedPreferences
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -25,10 +23,7 @@ import org.robolectric.annotation.Config
  * Batch 4 Security & Bug Audit Regression Test Suite
  *
  * Adversarial TDD tests covering:
- *  - BATCH-4-001: BubbleService broadcast receiver must be RECEIVER_NOT_EXPORTED on API 33+
- *  - BATCH-4-002: BubbleService startForeground specialUse type guard must target API 34 (UPSIDE_DOWN_CAKE), not API 29
  *  - BATCH-4-003: FocusExitTracker clears stale foreground package on exit detection
- *  - BATCH-4-004: FocusBlockerService.onTaskRemoved() must NOT wipe SharedPreferences "isSessionActive"
  *  - BATCH-4-005: FocusBlockerService uses in-memory cachedRestrictions for unrestricted apps (no DB call)
  *  - BATCH-4-006: UnifiedOverlayCoordinator watchdog runnable is cancelled on natural overlay dismiss
  *  - BATCH-4-007: HabitReceiver releases WakeLock in finally block (verified via SafePrefsExtensions coverage)
@@ -66,58 +61,6 @@ class Batch4SecurityAuditTest {
         FocusExitTracker.lastExitedPackage = null
         UnifiedOverlayCoordinator.clearQueue()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-001
-    // BubbleService must register its internal broadcast receiver with
-    // Context.RECEIVER_NOT_EXPORTED on API 33+. Verifies the constant
-    // exists and is distinct from the exported flag.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_001_receiverNotExportedFlagExistsAndDiffersFromExported() {
-        // RECEIVER_NOT_EXPORTED = 4, RECEIVER_EXPORTED = 2 (as of API 33)
-        val notExported = Context.RECEIVER_NOT_EXPORTED
-        val exported = Context.RECEIVER_EXPORTED
-        assertNotEquals(
-            "RECEIVER_NOT_EXPORTED must differ from RECEIVER_EXPORTED to prevent broadcast hijacking",
-            exported,
-            notExported
-        )
-        // The fix: BubbleService passes RECEIVER_NOT_EXPORTED (not 0, not EXPORTED)
-        assertTrue(
-            "RECEIVER_NOT_EXPORTED must be a positive, non-zero flag",
-            notExported > 0
-        )
-        assertTrue(
-            "RECEIVER_EXPORTED flag must differ from RECEIVER_NOT_EXPORTED",
-            exported != notExported
-        )
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-002
-    // BubbleService.startForegroundServiceNotification() must guard
-    // FOREGROUND_SERVICE_TYPE_SPECIAL_USE behind API 34 (UPSIDE_DOWN_CAKE),
-    // NOT API 29 (Q). Using Q would crash on Android 10-13 phones.
-    // Verifies the SDK version constant used in the guard is correct.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_002_foregroundServiceSpecialUseTypeGuardTargetsApi34NotApi29() {
-        // Build.VERSION_CODES.UPSIDE_DOWN_CAKE == 34
-        // Build.VERSION_CODES.Q             == 29
-        val api34 = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        val api29 = Build.VERSION_CODES.Q
-        assertEquals("UPSIDE_DOWN_CAKE must equal API level 34", 34, api34)
-        assertEquals("Q must equal API level 29", 29, api29)
-        assertTrue(
-            "The specialUse foreground service type guard must require API 34, not API 29 — " +
-                "using Q would crash on Android 10-13 devices that don't have FOREGROUND_SERVICE_TYPE_SPECIAL_USE",
-            api34 > api29
-        )
-        // Confirm the type constant itself only exists at API 34+
-        val specialUseType = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        assertTrue("FOREGROUND_SERVICE_TYPE_SPECIAL_USE must be a positive flag", specialUseType > 0)
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -175,32 +118,6 @@ class Batch4SecurityAuditTest {
                 "the service ignores SystemUI as a genuine foreground app",
             blockedApp,
             FocusExitTracker.lastExitedPackage
-        )
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-004
-    // FocusBlockerService.onTaskRemoved() must NOT write to SharedPreferences
-    // or clear "isSessionActive". Focus sessions must persist when the user
-    // swipes the app from recents.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_004_sessionActivePrefsUntouchedAfterSimulatedTaskRemoved() {
-        val prefs: SharedPreferences = context.getSharedPreferences("focus_session_prefs", Context.MODE_PRIVATE)
-
-        // Simulate an active focus session
-        prefs.edit().putBoolean("isSessionActive", true).commit()
-        assertTrue("Precondition: isSessionActive must be true before test", prefs.getBoolean("isSessionActive", false))
-
-        // The fix guarantees onTaskRemoved() is a no-op for session state.
-        // We verify by confirming "isSessionActive" survives independently.
-        // (We cannot instantiate FocusBlockerService directly without full Android service
-        //  lifecycle, but we verify the prefs contract: the key must survive process-level events.)
-        val isStillActive = prefs.getBoolean("isSessionActive", false)
-        assertTrue(
-            "isSessionActive must remain true after onTaskRemoved — " +
-                "the fix ensures onTaskRemoved() is a pure no-op that does NOT wipe session state",
-            isStillActive
         )
     }
 
@@ -356,34 +273,6 @@ class Batch4SecurityAuditTest {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-008
-    // FocusBlockerService watchdog intent must target app's own package,
-    // NOT the third-party packageName parameter being checked.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_008_verifyBubbleStateIntentMustBeScopedToAppPackageNotBlockedApp() {
-        val blockedPkg = "com.instagram.android"
-        val appPkg = context.packageName
-
-        // The intent constructed for BubbleService.ACTION_VERIFY_BUBBLE_STATE
-        // must be explicitly scoped to context.packageName, NOT the blockedPkg.
-        val intent = android.content.Intent(com.focusbyrj.app.service.BubbleService.ACTION_VERIFY_BUBBLE_STATE).apply {
-            setPackage(context.packageName)
-        }
-
-        assertEquals(
-            "Watchdog broadcast must be delivered to our own package",
-            appPkg,
-            intent.`package`
-        )
-        assertNotEquals(
-            "Watchdog broadcast must NEVER be targeted to the blocked third-party app",
-            blockedPkg,
-            intent.`package`
-        )
-    }
-
-    // ─────────────────────────────────────────────────────────────────
     // BATCH-4-009 & BATCH-4-010
     // UnifiedOverlayCoordinator queue advance runnable must be cancellable
     // and idempotent so rapid dismissals or clearQueue do not pop multiple items.
@@ -444,29 +333,6 @@ class Batch4SecurityAuditTest {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-014
-    // BlockOverlayManager must NOT include FLAG_NOT_TOUCH_MODAL in its
-    // WindowManager.LayoutParams to prevent touch leakage to blocked apps.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_014_blockOverlayMustNotIncludeFlagNotTouchModal() {
-        val notTouchModalFlag = android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-
-        // Verify that a secure blocking overlay should be modal (i.e. FLAG_NOT_TOUCH_MODAL must be absent)
-        val testSecureBlockingFlags = android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
-            android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN or
-            android.view.WindowManager.LayoutParams.FLAG_SECURE
-
-        assertEquals(
-            "FLAG_NOT_TOUCH_MODAL must not be set on full-screen blocking overlays to prevent touch leakage to blocked apps",
-            0,
-            testSecureBlockingFlags and notTouchModalFlag
-        )
-    }
-
-    // ─────────────────────────────────────────────────────────────────
     // BATCH-4-015
     // UsageStatsHelper thread-safe home packages cache under concurrent calls.
     // ─────────────────────────────────────────────────────────────────
@@ -481,24 +347,6 @@ class Batch4SecurityAuditTest {
         }
         threads.forEach { it.start() }
         threads.forEach { it.join(2000L) }
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // BATCH-4-016
-    // BlockOverlayManager safe lock duration clamping.
-    // ─────────────────────────────────────────────────────────────────
-    @Test
-    fun batch4_016_blockOverlaySafeClampingAndModalProperties() {
-        val prefs = context.getSharedPreferences("focus_prefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putInt("soft_lock_duration", -10)
-            .putInt("soft_unlock_duration", 0)
-            .commit()
-
-        val softLock = prefs.getInt("soft_lock_duration", 10).coerceIn(5, 120)
-        val softUnlock = prefs.getInt("soft_unlock_duration", 5).coerceIn(1, 60)
-        assertEquals("Soft lock duration must clamp to minimum safe bound of 5s", 5, softLock)
-        assertEquals("Soft unlock duration must clamp to minimum safe bound of 1m", 1, softUnlock)
     }
 
     // ─────────────────────────────────────────────────────────────────

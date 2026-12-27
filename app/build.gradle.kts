@@ -6,6 +6,11 @@ plugins {
   alias(libs.plugins.roborazzi)
 }
 
+// Without a CI shard selection, Gradle runs the complete suite as usual.
+val unitTestShard = providers.gradleProperty("ayvaUnitTestShard").orNull?.toInt()
+val unitTestShardCount = providers.gradleProperty("ayvaUnitTestShardCount").orNull?.toInt() ?: 1
+require((unitTestShard ?: 0) in 0 until unitTestShardCount)
+
 android {
   namespace = "com.focusbyrj.app"
   compileSdk = 35
@@ -86,6 +91,16 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        if (unitTestShard != null) {
+          // Keep nested classes together. Filter compiled classes so new tests join automatically.
+          val index = unitTestShard
+          val count = unitTestShardCount
+          it.inputs.property("ayvaUnitTestPartition", "$index/$count")
+          it.exclude(org.gradle.api.specs.Spec<org.gradle.api.file.FileTreeElement> { file ->
+            !file.isDirectory && file.name.endsWith(".class") &&
+              Math.floorMod(file.name.removeSuffix(".class").substringBefore('$').hashCode(), count) != index
+          })
+        }
         it.maxHeapSize = "2048m"
         // Robolectric resets Android queues between tests, but application IO jobs can
         // outlive a sandbox. Keep their locks and native graphics state within a class.

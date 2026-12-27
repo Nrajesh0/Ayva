@@ -45,7 +45,7 @@ jobs:
         with:
           validate-wrappers: true
       - name: Run Android debug lint
-        run: ./gradlew :app:lintDebug --no-daemon --stacktrace --max-workers=1
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace --max-workers=2
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,6 +56,10 @@ jobs:
           retention-days: 14
 
   unit_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     needs: static_checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -74,8 +78,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: true
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/robolectric
+          key: robolectric-${{ hashFiles('tools/robolectric.sha512') }}
+      - name: Verify Android test runtimes
+        run: bash tools/prepare_robolectric.sh "$RUNNER_TEMP/robolectric"
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --max-workers=2
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.dir=${{ runner.temp }}/robolectric
+        run: >-
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --max-workers=2
+          -PayvaUnitTestShard=${{ matrix.shard }}
+          -PayvaUnitTestShardCount=${{ strategy.job-total }}
       - name: Summarize unit test results
         if: always()
         run: python3 tools/summarize_unit_tests.py
@@ -83,7 +99,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr-unit-tests-${{ github.sha }}
+          name: pr-unit-tests-${{ github.sha }}-${{ matrix.shard }}
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
@@ -111,8 +127,7 @@ jobs:
           validate-wrappers: true
       - name: Assemble unsigned builds
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace --max-workers=1
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace --max-workers=1
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace --max-workers=1
           python3 tools/package_release_apks.py
       - name: Upload package manifest
         if: always()

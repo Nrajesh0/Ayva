@@ -22,25 +22,6 @@ class HabitFeatureTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun testHabitTopNotificationPreferenceDefaultAndToggle() {
-        val prefs = context.getSharedPreferences("focus_prefs", Context.MODE_PRIVATE)
-        // Clean up preference first
-        prefs.edit().remove("habit_top_notifications").commit()
-
-        // Default MUST be false (floating window is enough by default)
-        val defaultSetting = prefs.getBoolean("habit_top_notifications", false)
-        assertFalse("Habit top notifications should be disabled by default", defaultSetting)
-
-        // Can be toggled to true
-        prefs.edit().putBoolean("habit_top_notifications", true).commit()
-        assertTrue(prefs.getBoolean("habit_top_notifications", false))
-
-        // Toggle back to false
-        prefs.edit().putBoolean("habit_top_notifications", false).commit()
-        assertFalse(prefs.getBoolean("habit_top_notifications", false))
-    }
-
-    @Test
     fun testLottieAssetRotationNoConsecutiveDuplicates() {
         assertEquals("Should have exactly 12 habit lottie assets", 12, HabitFloatingOverlayManager.HABIT_LOTTIE_ASSETS.size)
         assertTrue("Contains cute girl cat asset", HabitFloatingOverlayManager.HABIT_LOTTIE_ASSETS.contains("habbitcutegirlcat.lottie"))

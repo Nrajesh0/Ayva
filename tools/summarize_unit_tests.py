@@ -9,9 +9,12 @@ import xml.etree.ElementTree as ET
 def summarize(directory, annotate=False):
     counts = dict(tests=0, failures=0, errors=0, skipped=0)
     failed = []
+    durations = []
     reports = sorted(Path(directory).glob('TEST-*.xml'))
     for report in reports:
         root = ET.parse(report).getroot()
+        suite = re.sub(r'[^\w.$]', '_', root.get('name', 'unknown'))[:200]
+        durations.append((float(root.get('time', 0)), suite))
         for key in counts:
             counts[key] += int(root.get(key, 0))
         for case in root.findall('testcase'):
@@ -27,6 +30,8 @@ def summarize(directory, annotate=False):
             print(f'::error title=Android unit test reports missing::{message}')
     else:
         lines.append(', '.join(f'{value} {key}' for key, value in counts.items()) + '.')
+        lines += ['', 'Slowest test classes', '']
+        lines += [f'- `{suite}` ({seconds:.1f}s)' for seconds, suite in sorted(durations, reverse=True)[:5]]
         if failed:
             lines += ['', 'Failed cases:', ''] + [f'- `{name}`' for name in failed[:100]]
             if len(failed) > 100:
@@ -39,12 +44,15 @@ def summarize(directory, annotate=False):
 
 def main():
     target = os.environ.get('GITHUB_STEP_SUMMARY')
-    summary = summarize('app/build/test-results/testDebugUnitTest', annotate=bool(target))
+    directory = Path('app/build/test-results/testDebugUnitTest')
+    summary = summarize(directory, annotate=bool(target))
     if target:
         with open(target, 'a') as stream:
             stream.write(summary)
     else:
         print(summary, end='')
+    if not any(directory.glob('TEST-*.xml')):
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
