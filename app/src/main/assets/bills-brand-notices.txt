@@ -54,7 +54,7 @@ bills_bank_onecard: https://getonecard.app (site icon via Google S2)
 bills_bank_standardchartered: https://sc.com (site icon via Google S2)
 bills_bank_amex: https://americanexpress.com (site icon via Google S2)
 bills_bank_aubank: https://aubank.in (site icon via Google S2)
-bills_bank_axisbank: https://axisbank.com (site icon via Google S2)
+bills_bank_axisbank: https://axismf.com (site icon via Google S2)
 bills_bank_bobcard: https://bankofbaroda.in (site icon via Google S2)
 bills_bank_hdfcbank: https://hdfcbank.bank.in (site icon via Google S2)
 bills_bank_hsbc: https://hsbc.co.in (site icon via Google S2)
@@ -533,3 +533,31 @@ amex_platinum_charge: https://icm.aexp-static.com/Internet/internationalcardshop
 amex_platinum_reserve: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Platinum_Reserve_Card.png
 amex_plat_travel: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/Platinum_Travel_Card.png
 amex_smartearn: https://icm.aexp-static.com/Internet/internationalcardshop/en_in/images/cards/en_in-smart-earn-credit-card.png
+indusind_avios: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Avios-Visa-BG-Card.webp
+indusind_tiger: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Card-Tiger-CC.webp
+indusind_eazydiner_platinum: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Easydiner_No-Network.webp
+indusind_pinnacle: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/IB_Pinnacle-Card_397x257.webp
+indusind_platinum_rupay: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/IndusInd-Platinum-Rupay-Credit-Card-397x257.webp
+indusind_legend: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Legend_card-image_396x257px.webp
+indusind_platinum_visa: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Platinum396x257px.webp
+indusind_platinum_aura_edge: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/PlatinumAuraEdgeCreditCard396x257px.webp
+indusind_poonawalla_fincorp: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Poonawalla-Fincorp-eLITE-RuPay-Credit-Card-397X257.webp
+indusind_samman: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Samman-card-img-397x257px.webp
+indusind_solitaire: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/Solitaire_card-img_397x257px.webp
+indusind_celesta: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/celesta-credit-card.webp
+indusind_club_vistara_explorer: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/club-vistara-explorer.webp
+indusind_crest: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/crest_world_elite.webp
+indusind_duo: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/duo-card_Visa_front.webp
+indusind_epay: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/ePay-Webiste-Collaterals_Card-Dimensions-397-257px.webp
+indusind_iconia_visa: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/iconia-visa-credit-card.webp
+indusind_iconia_amex: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/iconia_-card_american_express.webp
+indusind_indulge: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/indulge_credit_card.webp
+indusind_intermiles_voyage_amex: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/intermiles-card_Voyage_amex_front.webp
+indusind_intermiles_odyssey_visa: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/intermiles-odyssey-visa-credit-card.webp
+indusind_intermiles_voyage_visa: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/intermiles-voyage-visa-credit-card.webp
+indusind_nexxt: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/nexxt-credit-card.webp
+indusind_pioneer_legacy: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/pioneer_legacy_world_card.webp
+indusind_platinum_aura: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/platinum_aura_master.webp
+indusind_platinum_select: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/platinum_select.webp
+indusind_signature: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/signature_card.webp
+indusind_eazydiner: https://www.indusind.bank.in/content/dam/indusind-platform-images/carousal-banner-images/credit-card/new-webp-cc-/cards-th-image/th-EazyDiner_banner.webp

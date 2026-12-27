@@ -249,8 +249,8 @@ internal fun BillEditor(
                     BANK_COLOURS -> "Bank design"
                     else -> presets.firstOrNull { it.id == product }?.name ?: "Auto match"
                 }, onClick = { showProducts = true })
-                BillCardFace(Bill(id, kind, title, bank = bank, lastFour = lastFour, design = design, cardProduct = product),
-                    Modifier.fillMaxWidth().height(154.dp))
+                BillCardFace(Bill(id, kind, title, bank = bank, lastFour = lastFour, design = design, cardProduct = product, cardType = SavedCardType.valueOf(cardType)),
+                    Modifier.fillMaxWidth())
             } else if (kind == BillKind.SUBSCRIPTION) {
                 BillRow(SubscriptionCatalog.find(service)?.name ?: "Choose a service", null, kind,
                     { showServices = true }, service = service) { Icon(Icons.Default.KeyboardArrowRight, null) }
@@ -419,7 +419,8 @@ internal fun BillEditor(
         val existing = if (window != null && date == initialDate && original != null && original.statementDays == window) {
             original.start?.minusDays(window.toLong())?.plusMonths(((initialNumber ?: original.startNumber) - original.startNumber).toLong())
         } else window?.let { date?.minusDays(it.toLong()) }
-        StatementDialog(bank, existing, window, today, { showStatement = false }) { statement, days ->
+        val variant = CardArts.product(Bill(id, kind, title, bank = bank, cardProduct = product))?.id
+        StatementDialog(paymentWindow(bank, variant), existing, window, today, { showStatement = false }) { statement, days ->
             due = statementDue(statement, days).toString()
             statementDays = days
             repeat = BillRepeat.MONTHLY.name
@@ -485,8 +486,10 @@ internal fun BillEditor(
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BillSection("Card design")
             listOf("Product or bank art", "Deep tones", "Soft contrast").forEachIndexed { index, style ->
-                BillCardFace(Bill(id, kind, style, bank = bank, design = index, cardProduct = product), Modifier.fillMaxWidth().height(84.dp)
-                    .clip(BillPanelShape).clickable { design = index; showDesign = false }, compact = true)
+                val preview = Bill(id, kind, title, bank = bank, design = index, cardProduct = product)
+                BillRow(style, null, kind, { design = index; showDesign = false }, card = preview) {
+                    if (index == design) Text("Selected", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -767,12 +770,13 @@ private fun SearchField(query: String, update: (String) -> Unit, label: String) 
 }
 
 @Composable
-private fun StatementDialog(bank: String, existing: LocalDate?, window: Int?, today: LocalDate,
+private fun StatementDialog(hint: PaymentWindow, existing: LocalDate?, window: Int?, today: LocalDate,
                             close: () -> Unit, apply: (LocalDate, Int) -> Unit) {
-    val hint = remember(bank) { paymentWindow(bank) }
     var statement by rememberSaveable { mutableStateOf(existing?.toString()) }
     var daysText by rememberSaveable { mutableStateOf((window ?: hint.days)?.toString().orEmpty()) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    var pickingDue by rememberSaveable { mutableStateOf(false) }
+    var gapError by rememberSaveable { mutableStateOf(false) }
     val issued = statement?.let(LocalDate::parse)
     val days = daysText.toIntOrNull()?.takeIf { it in 1..60 }
     val estimate = if (issued != null && days != null) statementDue(issued, days) else null
@@ -781,10 +785,14 @@ private fun StatementDialog(bank: String, existing: LocalDate?, window: Int?, to
             EditorOption("Bill generated on", issued?.let(::shortBillDate) ?: "Choose statement date",
                 { picking = true }, icon = { Icon(Icons.Default.CalendarToday, null) })
             Text(hint.note, style = MaterialTheme.typography.bodyMedium)
-            OutlinedTextField(daysText, { daysText = it.filter(Char::isDigit).take(2) },
+            OutlinedTextField(daysText, { gapError = false; daysText = it.filter(Char::isDigit).take(2) },
                 label = { Text("Days after billing") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = daysText.isNotEmpty() && days == null)
+            if (issued != null) {
+                TextButton(onClick = { pickingDue = true }) { Text("Calculate gap from this bill’s due date") }
+                if (gapError) Text("Choose a due date 1–60 days after billing.", color = MaterialTheme.colorScheme.error)
+            }
             if (days == null) Text("Enter 1 to 60 calendar days. The billing day is day zero.")
             if (estimate != null) {
                 Text("Estimated due date · ${shortBillDate(estimate)}", style = MaterialTheme.typography.titleMedium)
@@ -794,11 +802,20 @@ private fun StatementDialog(bank: String, existing: LocalDate?, window: Int?, to
                 style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = {
-        TextButton(enabled = estimate != null && estimate.year in 1900..2199, onClick = {
+        TextButton(enabled = !gapError && estimate != null && estimate.year in 1900..2199, onClick = {
             if (issued != null && days != null) apply(issued, days)
         }) { Text("Use estimate") }
     }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+    if (pickingDue && issued != null) BillDateDialog(estimate ?: issued, false, { pickingDue = false }) { selected ->
+        if (selected != null) {
+            val gap = java.time.temporal.ChronoUnit.DAYS.between(issued, selected)
+            gapError = gap !in 1L..60L
+            if (!gapError) daysText = gap.toString()
+        }
+        pickingDue = false
+    }
     if (picking) BillDateDialog(issued ?: today, false, { picking = false }) {
+        gapError = false
         statement = it?.toString()
         picking = false
     }

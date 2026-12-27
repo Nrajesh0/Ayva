@@ -32,5 +32,33 @@ internal fun CardArt.front(): Int? = when (id) {
     "amex_platinum_reserve" -> R.drawable.bills_front_amex_platinum_reserve
     "amex_plat_travel" -> R.drawable.bills_front_amex_plat_travel
     "amex_smartearn" -> R.drawable.bills_front_amex_smartearn
+    "indusind_avios" -> R.drawable.bills_front_indusind_avios
+    "indusind_tiger" -> R.drawable.bills_front_indusind_tiger
+    "indusind_eazydiner_platinum" -> R.drawable.bills_front_indusind_eazydiner_platinum
+    "indusind_pinnacle" -> R.drawable.bills_front_indusind_pinnacle
+    "indusind_platinum_rupay" -> R.drawable.bills_front_indusind_platinum_rupay
+    "indusind_legend" -> R.drawable.bills_front_indusind_legend
+    "indusind_platinum_visa" -> R.drawable.bills_front_indusind_platinum_visa
+    "indusind_platinum_aura_edge" -> R.drawable.bills_front_indusind_platinum_aura_edge
+    "indusind_poonawalla_fincorp" -> R.drawable.bills_front_indusind_poonawalla_fincorp
+    "indusind_samman" -> R.drawable.bills_front_indusind_samman
+    "indusind_solitaire" -> R.drawable.bills_front_indusind_solitaire
+    "indusind_celesta" -> R.drawable.bills_front_indusind_celesta
+    "indusind_club_vistara_explorer" -> R.drawable.bills_front_indusind_club_vistara_explorer
+    "indusind_crest" -> R.drawable.bills_front_indusind_crest
+    "indusind_duo" -> R.drawable.bills_front_indusind_duo
+    "indusind_epay" -> R.drawable.bills_front_indusind_epay
+    "indusind_iconia_visa" -> R.drawable.bills_front_indusind_iconia_visa
+    "indusind_iconia_amex" -> R.drawable.bills_front_indusind_iconia_amex
+    "indusind_indulge" -> R.drawable.bills_front_indusind_indulge
+    "indusind_intermiles_voyage_amex" -> R.drawable.bills_front_indusind_intermiles_voyage_amex
+    "indusind_intermiles_odyssey_visa" -> R.drawable.bills_front_indusind_intermiles_odyssey_visa
+    "indusind_intermiles_voyage_visa" -> R.drawable.bills_front_indusind_intermiles_voyage_visa
+    "indusind_nexxt" -> R.drawable.bills_front_indusind_nexxt
+    "indusind_pioneer_legacy" -> R.drawable.bills_front_indusind_pioneer_legacy
+    "indusind_platinum_aura" -> R.drawable.bills_front_indusind_platinum_aura
+    "indusind_platinum_select" -> R.drawable.bills_front_indusind_platinum_select
+    "indusind_signature" -> R.drawable.bills_front_indusind_signature
+    "indusind_eazydiner" -> R.drawable.bills_front_indusind_eazydiner
     else -> null
 }

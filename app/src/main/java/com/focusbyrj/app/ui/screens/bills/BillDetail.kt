@@ -147,7 +147,7 @@ private fun BillDetailContent(bill: Bill, records: List<Bill>, back: () -> Unit,
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item("hero") {
                     if (bill.kind == BillKind.CARD) {
-                        BillCardFace(bill, Modifier.fillMaxWidth().height(178.dp).then(cardTransition?.invoke(bill.id) ?: Modifier),
+                        BillCardFace(bill, Modifier.fillMaxWidth().then(cardTransition?.invoke(bill.id) ?: Modifier),
                             detail = first?.dateLabel(today))
                     } else {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

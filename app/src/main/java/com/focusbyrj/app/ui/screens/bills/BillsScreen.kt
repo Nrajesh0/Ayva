@@ -16,7 +16,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -310,7 +309,7 @@ internal fun BillsScreen(
                                 CalendarHeading("Pinned cards", pinned.size)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     pinned.forEach { card ->
-                                        BillCardFace(card, Modifier.weight(1f).height(96.dp).clip(BillPanelShape).clickable { open(card.id, null) },
+                                        BillCardFace(card, Modifier.weight(1f).clickable { open(card.id, null) },
                                             compact = true)
                                     }
                                 }
@@ -502,52 +501,54 @@ private fun BillCardStack(cards: List<Bill>, today: LocalDate, open: (String) ->
     val frontIndex = cards.indexOfFirst { it.id == frontId }.coerceAtLeast(0)
     val front = cards[frontIndex]
     val ordered = if (spread) cards else cards.drop(frontIndex) + cards.take(frontIndex)
-    val stackHeight by animateDpAsState(if (spread) (ordered.size * 162 - 10).dp
-        else (154 + (ordered.size - 1) * 24).dp, tween(240), label = "card stack size")
     val threshold = LocalViewConfiguration.current.touchSlop * 3
     val haptics = LocalHapticFeedback.current
     var drag by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val displacement by animateFloatAsState(drag, if (dragging) snap() else spring(), label = "wallet drag")
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(stackHeight).pointerInput(ordered.map { it.id }, spread, threshold) {
-            if (ordered.size < 2 || spread) return@pointerInput
-            detectHorizontalDragGestures(
-                onDragStart = { dragging = true; drag = 0f },
-                onHorizontalDrag = { change, distance ->
-                    change.consume()
-                    drag = (drag + distance).coerceIn(-threshold * 3, threshold * 3)
-                },
-                onDragCancel = { dragging = false; drag = 0f },
-                onDragEnd = {
-                    if (kotlin.math.abs(drag) > threshold) {
-                        val step = if (drag < 0f) 1 else -1
-                        frontId = cards[Math.floorMod(frontIndex + step, cards.size)].id
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        Box(Modifier.fillMaxWidth().animateContentSize(), contentAlignment = Alignment.TopCenter) {
+            if (spread) {
+                Column(Modifier.widthIn(max = 380.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    cards.forEach { card ->
+                        BillCardFace(card, Modifier.fillMaxWidth().then(cardTransition?.invoke(card.id) ?: Modifier)
+                            .clickable(onClickLabel = "Open ${card.title}") { open(card.id) }, detail = card.next()?.dateLabel(today))
                     }
-                    dragging = false
-                    drag = 0f
-                },
-            )
-        }) {
-            ordered.asReversed().forEachIndexed { backIndex, card ->
-                key(card.id) {
-                    val index = ordered.indexOf(card)
-                    val offset by animateDpAsState(if (spread) (index * 162).dp else (backIndex * 24).dp,
-                        tween(240), label = "card position")
-                    val scale by animateFloatAsState(if (spread) 1f else 1f - index * 0.035f,
-                        tween(240), label = "card depth")
-                    val shared = cardTransition?.invoke(card.id) ?: Modifier
-                    BillCardFace(card, Modifier.fillMaxWidth().scale(scale).offset {
-                        IntOffset(0, offset.roundToPx())
-                    }.graphicsLayer {
-                        translationX = displacement * if (index == 0) 0.65f else 0.14f
-                        rotationZ = if (index == 0) (displacement / (threshold * 3)) * 3f else 0f
-                    }.height(154.dp).then(shared)
-                        .zIndex(backIndex.toFloat()).clip(BillPanelShape)
-                        .clickable(onClickLabel = if (card.id == front.id || spread) "Open ${card.title}" else "Bring ${card.title} forward") {
-                            if (card.id == front.id || spread) open(card.id) else frontId = card.id
-                        }, detail = card.next()?.dateLabel(today))
+                }
+            } else Box(Modifier.widthIn(max = 380.dp).fillMaxWidth().pointerInput(ordered.map { it.id }, spread, threshold) {
+                if (ordered.size < 2 || spread) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true; drag = 0f },
+                    onHorizontalDrag = { change, distance ->
+                        change.consume()
+                        drag = (drag + distance).coerceIn(-threshold * 3, threshold * 3)
+                    },
+                    onDragCancel = { dragging = false; drag = 0f },
+                    onDragEnd = {
+                        if (kotlin.math.abs(drag) > threshold) {
+                            val step = if (drag < 0f) 1 else -1
+                            frontId = cards[Math.floorMod(frontIndex + step, cards.size)].id
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        dragging = false
+                        drag = 0f
+                    },
+                )
+            }) {
+                ordered.asReversed().forEachIndexed { backIndex, card ->
+                    key(card.id) {
+                        val index = ordered.indexOf(card)
+                        val scale by animateFloatAsState(1f - index * 0.035f, tween(240), label = "card depth")
+                        val shared = cardTransition?.invoke(card.id) ?: Modifier
+                        BillCardFace(card, Modifier.fillMaxWidth().padding(top = (backIndex * 24).dp).scale(scale).graphicsLayer {
+                            translationX = displacement * if (index == 0) 0.65f else 0.14f
+                            rotationZ = if (index == 0) (displacement / (threshold * 3)) * 3f else 0f
+                        }.then(shared)
+                            .zIndex(backIndex.toFloat())
+                            .clickable(onClickLabel = if (card.id == front.id) "Open ${card.title}" else "Bring ${card.title} forward") {
+                                if (card.id == front.id) open(card.id) else frontId = card.id
+                            }, detail = card.next()?.dateLabel(today))
+                    }
                 }
             }
         }

@@ -1,11 +1,17 @@
 package com.focusbyrj.app.ui.screens.bills
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +34,46 @@ import org.robolectric.annotation.GraphicsMode
 class BillCalendarUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun issuerArtworkMasksThePreviousCardAndKeepsPersonalDetailsOutside() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AppThemeManager.init(app)
+        AppThemeManager.setThemeMode(app, ThemeMode.LIGHT)
+        lateinit var view: android.view.View
+        compose.setContent {
+            view = LocalView.current
+            FocusByRjTheme {
+                Surface {
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        fun card(bank: String, name: String, product: String) = Bill(kind = BillKind.CARD,
+                            title = name, bank = bank, cardProduct = product, lastFour = "1234")
+                        BillCardFace(card("Axis Bank", "Flipkart", "axis_flipkart"), Modifier.fillMaxWidth())
+                        BillCardFace(card("ICICI Bank", "Amazon Pay", "icici_amazon"), Modifier.fillMaxWidth())
+                        BillCardFace(card("Axis Bank", "Magnus", "axis_magnus"),
+                            Modifier.fillMaxWidth().background(Color.Magenta).testTag("portrait"))
+                    }
+                }
+            }
+        }
+        val bounds = compose.onNodeWithTag("portrait").fetchSemanticsNode().boundsInRoot
+        val image = compose.onNodeWithContentDescription("Axis Bank Magnus card design").fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("Magnus").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(label.top >= image.bottom)
+        compose.runOnIdle {
+            val root = view.rootView
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            val y = image.center.y.toInt()
+            val surface = bitmap.getPixel(4, y)
+            org.junit.Assert.assertEquals(surface, bitmap.getPixel(bounds.left.toInt() + 20, y))
+            org.junit.Assert.assertNotEquals(surface, bitmap.getPixel(image.center.x.toInt(), y))
+            File("build/test-results/testDebugUnitTest/bills-variants.png").apply {
+                parentFile!!.mkdirs()
+                outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            bitmap.recycle()
+        }
+    }
+
     @Test fun calendarShowsRealPaymentsFiltersDaysAndPagesAcrossYears() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         AppThemeManager.init(app)
@@ -41,6 +87,19 @@ class BillCalendarUiTest {
                 completions = if (day < 17) listOf(BillCompletion(0, due, due, price)) else emptyList())
             BillsStore.save(app, bill, null)
         }
+        val paidDate = today.withDayOfMonth(10)
+        BillsStore.save(app, Bill(kind = BillKind.CARD, title = "Shopping", bank = "Axis Bank",
+            cardProduct = "axis_flipkart", start = paidDate,
+            completions = listOf(BillCompletion(0, paidDate, paidDate, null))), null)
+        fun paidCard(day: Int, product: String, name: String) {
+            val date = today.withDayOfMonth(day)
+            BillsStore.save(app, Bill(kind = BillKind.CARD, title = name, bank = "IndusInd Bank",
+                cardProduct = product, start = date,
+                completions = listOf(BillCompletion(0, date, date, null))), null)
+        }
+        paidCard(18, "indusind_legend", "Legend")
+        paidCard(18, "indusind_tiger", "Tiger")
+        paidCard(21, "indusind_pinnacle", "Pinnacle")
         plan("youtube", 2, 14900)
         plan("google_one", 6, 13000)
         plan("spotify", 18, 11900)
@@ -69,12 +128,20 @@ class BillCalendarUiTest {
             }
             bitmap.recycle()
         }
+        compose.onNodeWithContentDescription("Axis Bank Flipkart card design", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("+1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("1 open, 2 paid", substring = true).assertIsDisplayed()
         capture("bills-calendar")
         compose.onNodeWithText("By date").performClick()
         compose.onNodeWithText("By amount").performClick()
         compose.onNodeWithContentDescription("18 December 2026", substring = true).performClick()
         waitFor("Show full month")
         compose.onNodeWithText("Spotify").assertExists()
+        compose.onNodeWithTag("bills-list").performScrollToNode(hasText("Tiger"))
+        compose.onNodeWithText("Legend").assertIsDisplayed()
+        compose.onNodeWithText("Tiger").assertExists()
+        capture("bills-shared-day")
+        compose.onNodeWithTag("bills-list").performScrollToIndex(0)
         compose.onNodeWithText("Show full month").performClick()
         compose.onNodeWithContentDescription("Next month").performClick()
         waitFor("January")

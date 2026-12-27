@@ -200,11 +200,13 @@ private fun MonthGrid(data: BillMonth, today: LocalDate, selected: LocalDate?,
                     val paid = data.paidByDate[date].orEmpty()
                     val count = due.size + paid.size
                     val bill = due.firstOrNull()?.bill ?: paid.firstOrNull()?.bill
+                    val second = due.getOrNull(1)?.bill ?: paid.getOrNull(if (due.isEmpty()) 1 else 0)?.bill
                     val inMonth = YearMonth.from(date) == month
                     val highlight = inMonth && (date == selected || selected == null && date == today)
                     val description = date.format(formatter) +
-                        if (count == 0) "" else ", ${due.size} open, ${paid.size} paid, ${bill?.title}"
-                    Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape)
+                        if (count == 0) "" else ", ${due.size} open, ${paid.size} paid, ${bill?.title}" +
+                            (second?.let { ", ${it.title}" } ?: "") + if (count > 2) ", plus ${count - 2} more" else ""
+                    Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
                         .clickable { if (inMonth) choose(date) else browse(YearMonth.from(date)) }
                         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
                         if (bill == null) {
@@ -217,16 +219,26 @@ private fun MonthGrid(data: BillMonth, today: LocalDate, selected: LocalDate?,
                             Box(Modifier.size(40.dp).then(if (highlight) Modifier.border(2.dp, colors.onSurface, RoundedCornerShape(12.dp)) else Modifier),
                                 contentAlignment = Alignment.Center) {
                                 val tilt = if (date.dayOfMonth % 2 == 0) -8f else 7f
-                                Box(Modifier.rotate(tilt)) {
-                                    BillGlyph(bill.kind, bill.service, bill.title, 29, bill.bank)
+                                if (second == null) {
+                                    Box(Modifier.rotate(tilt)) {
+                                        CalendarIcon(bill, if (bill.kind == BillKind.CARD) 34 else 29)
+                                    }
+                                } else {
+                                    // Keep the lower right free for the date. Unpaid items come first.
+                                    Box(Modifier.offset(x = 7.dp, y = (-6).dp).rotate(8f)) {
+                                        CalendarIcon(second, 21)
+                                    }
+                                    Box(Modifier.offset(x = (-7).dp, y = 5.dp).rotate(-8f)) {
+                                        CalendarIcon(bill, 22)
+                                    }
                                 }
                                 Surface(Modifier.align(Alignment.BottomEnd), shape = CircleShape, color = colors.surface, shadowElevation = 1.dp) {
                                     Text(date.dayOfMonth.toString(), Modifier.padding(horizontal = 3.dp), fontSize = 10.sp,
                                         lineHeight = 13.sp, fontWeight = FontWeight.Bold)
                                 }
-                                if (count > 1 || paid.isNotEmpty()) {
+                                if (count > 2 || due.isEmpty()) {
                                     Surface(Modifier.align(Alignment.TopStart), shape = CircleShape, color = colors.onSurface) {
-                                        Text(if (count > 1) "+${count - 1}" else "✓", Modifier.padding(horizontal = 3.dp),
+                                        Text(if (count > 2) "+${count - 2}" else "✓", Modifier.padding(horizontal = 3.dp),
                                             fontSize = 10.sp, lineHeight = 13.sp, color = colors.surface)
                                     }
                                 }
@@ -237,6 +249,12 @@ private fun MonthGrid(data: BillMonth, today: LocalDate, selected: LocalDate?,
             }
         }
     }
+}
+
+@Composable
+private fun CalendarIcon(bill: Bill, size: Int) {
+    if (bill.kind == BillKind.CARD) BillCardThumb(bill, size)
+    else BillGlyph(bill.kind, bill.service, bill.title, size)
 }
 
 internal enum class BillSort(val label: String) { DATE("By date"), AMOUNT("By amount"), NAME("By name") }
@@ -315,7 +333,7 @@ internal fun CalendarPaymentRow(bill: Bill, detail: String, amount: Long?, index
                                 open: () -> Unit, urgent: Boolean = false, complete: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     LedgerRow(index, count, open) {
-        BillGlyph(bill.kind, bill.service, bill.title, 38, bill.bank)
+        CalendarIcon(bill, 38)
         Column(Modifier.weight(1f)) {
             Text(bill.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)

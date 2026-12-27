@@ -241,50 +241,38 @@ internal fun BillKind.recordLabel() = when (this) {
 
 @Composable
 private fun CardFront(art: CardArt, image: Int, modifier: Modifier) {
-    // Some issuers centre portrait products on a wide, transparent canvas.
-    val portrait = when (art.id) {
-        "icici_hpcl", "icici_mmt", "axis_reserve", "axis_magnus" -> true
-        else -> false
-    }
+    // Issuer files contain transparent margins. IDFC supplies two colourways side by side.
+    val portrait = art.id in setOf("icici_hpcl", "icici_mmt", "axis_reserve", "axis_magnus", "idfc_millennia", "indusind_tiger", "indusind_pinnacle")
+    val alignment = if (art.id == "idfc_millennia") androidx.compose.ui.BiasAlignment(-.76f, 0f) else Alignment.Center
     Box(modifier, contentAlignment = Alignment.Center) {
-        AsyncImage(model = image, contentDescription = "${art.bank} ${art.name} card design",
-            modifier = Modifier.aspectRatio(if (portrait) .63f else 1.58f).clip(RoundedCornerShape(6)),
-            contentScale = ContentScale.Crop)
-    }
-}
-
-@Composable
-private fun ProductCard(art: CardArt, image: Int, bill: Bill, detail: String?, compact: Boolean) {
-    // Display the issuer sample separately from the user's own last four and payment details.
-    Row(Modifier.fillMaxSize().background(Color.Black.copy(.35f)).padding(if (compact) 8.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CardFront(art, image, Modifier.weight(if (compact) .44f else .55f).fillMaxHeight())
-        Column(Modifier.weight(if (compact) .56f else .45f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (!compact) Text(art.bank, color = Color.White.copy(.84f), style = MaterialTheme.typography.labelMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(bill.title.ifBlank { art.name }, color = Color.White, fontWeight = FontWeight.SemiBold,
-                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
-                maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-            if (bill.lastFour.isNotBlank()) Text("•• ${bill.lastFour}", color = Color.White, style = MaterialTheme.typography.labelMedium)
-            if (detail != null) Text(detail, color = Color.White, style = MaterialTheme.typography.bodySmall,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val description = "${art.bank} ${art.name} card design"
+        val bounds = Modifier.aspectRatio(if (portrait) .63f else 1.58f)
+        if (art.id.startsWith("amex_") || art.id == "indusind_eazydiner_platinum") {
+            // Downsample the large issuer images for previews and thumbnails.
+            AsyncImage(model = image, contentDescription = description, modifier = bounds, contentScale = ContentScale.Crop)
+        } else {
+            Image(painterResource(image), description, bounds, alignment = alignment, contentScale = ContentScale.Crop)
         }
     }
 }
 
 @Composable
-internal fun BillCardThumb(bill: Bill) {
+internal fun BillCardThumb(bill: Bill, size: Int? = null) {
+    val bounds = if (size == null) Modifier.size(55.dp, 35.dp) else Modifier.size(size.dp)
     val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
     val image = art.front()
     if (image != null) {
-        CardFront(art, image, Modifier.size(55.dp, 35.dp))
+        CardFront(art, image, bounds)
         return
     }
-    Box(Modifier.size(width = 55.dp, height = 35.dp).clip(RoundedCornerShape(6.dp))
-        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))) {
-        Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
-        bankIcon(bill.bank)?.let {
-            Image(painterResource(it), null, Modifier.padding(4.dp).size(11.dp).clip(RoundedCornerShape(2.dp)))
+    Box(bounds, contentAlignment = Alignment.Center) {
+        val shape = RoundedCornerShape(16)
+        Box(Modifier.aspectRatio(1.58f).clip(shape).border(1.dp, Color.White.copy(.2f), shape)) {
+            Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
+            bankIcon(bill.bank)?.let {
+                Image(painterResource(it), null, Modifier.padding(3.dp).size(if (size == null) 11.dp else 8.dp)
+                    .clip(RoundedCornerShape(2.dp)))
+            }
         }
     }
 }
@@ -293,37 +281,40 @@ internal fun BillCardThumb(bill: Bill) {
 internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: String? = null, compact: Boolean = false) {
     val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
     val ink = if (art.light) Color(0xff15171c) else Color.White
-    Box(modifier.clip(BillPanelShape).border(1.dp, ink.copy(alpha = 0.18f), BillPanelShape)) {
-        Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
-        val image = art.front()
+    val image = art.front()
+    // An opaque page surface also masks the cards behind a portrait front in the wallet.
+    Column(modifier.background(MaterialTheme.colorScheme.surface), horizontalAlignment = Alignment.CenterHorizontally) {
+        val face = Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1.58f)
         if (image != null) {
-            ProductCard(art, image, bill, detail, compact)
-            return@Box
-        }
-        Column(Modifier.fillMaxSize().padding(if (compact) 13.dp else 20.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                if (!compact && bill.bank.isNotBlank()) {
+            CardFront(art, image, face)
+        } else {
+            Box(face.clip(BillPanelShape).border(1.dp, ink.copy(alpha = .18f), BillPanelShape)) {
+                Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
+                Column(Modifier.fillMaxSize().padding(if (compact) 12.dp else 20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         bankIcon(bill.bank)?.let {
                             Image(painterResource(it), null, Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
                         }
-                        Text(bill.bank, color = ink, style = MaterialTheme.typography.labelLarge,
+                        Text(bill.bank.ifBlank { "Card" }, color = ink, style = MaterialTheme.typography.labelLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    Text(art.name.ifBlank { CardArts.product(bill)?.name ?: bill.cardType.label },
+                        color = ink, fontWeight = FontWeight.SemiBold,
+                        style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineSmall,
+                        maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(bill.title.ifBlank { "Card preview" }, color = ink,
-                    style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                if (bill.lastFour.isNotBlank()) {
-                    Text("•• ${bill.lastFour}", color = ink, style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.width(12.dp))
-                }
-                if (detail != null) Text(detail, color = ink, style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f))
             }
         }
+        Row(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(bill.title.ifBlank { art.name.ifBlank { "Card preview" } }, Modifier.weight(1f),
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (bill.lastFour.isNotBlank()) Text("•• ${bill.lastFour}", style = MaterialTheme.typography.labelMedium)
+        }
+        if (detail != null) Text(detail, Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
