@@ -15,8 +15,8 @@ android {
     multiDexEnabled = true
     minSdk = 31 // Android 12 and newer.
     targetSdk = 35
-    versionCode = 160
-    versionName = "2.0.60"
+    versionCode = 161
+    versionName = "2.0.61"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
