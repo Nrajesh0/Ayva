@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
@@ -68,13 +67,16 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BillsScreen(open: (String, BillCycle?) -> Unit, library: (BillKind) -> Unit, add: (BillKind) -> Unit) {
+internal fun BillsScreen(
+    open: (String, BillCycle?) -> Unit, library: (BillKind) -> Unit, add: (BillKind) -> Unit,
+    account: () -> Unit, settings: () -> Unit,
+    today: LocalDate = todayForBills(),
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val nextPerItem = tab == 1
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var addSheet by rememberSaveable { mutableStateOf(false) }
-    val today = todayForBills()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var payment by remember { mutableStateOf<BillPaymentReceipt?>(null) }
@@ -90,188 +92,228 @@ internal fun BillsScreen(open: (String, BillCycle?) -> Unit, library: (BillKind)
         runCatching { BillReminders.enqueue(context) }
     }
 
-    BillItems { records ->
-        var agenda by remember(records, today, nextPerItem) { mutableStateOf<List<BillOccurrence>?>(null) }
-        LaunchedEffect(records, today, nextPerItem) {
-            agenda = withContext(Dispatchers.Default) { BillsAgenda.open(records, today, !nextPerItem) }
-        }
-        val activeKinds = remember(records) {
-            records.filter { !it.ended && !it.paused && !it.archived && it.start != null &&
-                it.leads.isNotEmpty() && it.next() != null }.map(Bill::kind).distinct()
-        }
-        val blockedKinds = remember(activeKinds, notificationRefresh) {
-            if (!notificationsAllowed) emptyList() else activeKinds.filter { BillReminders.notificationsBlocked(context, it) }
-        }
-        val matches = remember(records, query) {
-            records.filter { it.matchesSearch(query) }.sortedWith(compareBy<Bill> { it.archived }.thenBy { it.title.lowercase() })
-        }
-        val visibleAgenda = agenda.orEmpty()
-        val confirmedPayment = payment?.takeIf { entry ->
-            records.any { bill -> bill.id == entry.bill.id && !bill.archived && !bill.ended && entry.completion in bill.completions }
-        }
-        val groups = remember(agenda, today) { visibleAgenda.groupBy { it.agendaSection(today) } }
-        val done = remember(records) {
-            records.flatMap { bill -> bill.completions.map { bill to it } }
-                .sortedByDescending { it.second.recorded }.groupBy { YearMonth.from(it.second.recorded) }
-        }
-
-        fun complete(item: BillOccurrence) {
-            scope.launch(Dispatchers.Main.immediate) {
-                recordBillPayment(context, item, today)?.let { payment = it }
+    var browsing by rememberSaveable { mutableStateOf<String?>(null) }
+    var day by rememberSaveable { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable { mutableStateOf(BillSort.DATE) }
+    val month = browsing?.let(YearMonth::parse) ?: YearMonth.from(today)
+    val selected = day?.let(LocalDate::parse)?.takeIf { YearMonth.from(it) == month }
+    fun browse(target: YearMonth) {
+        browsing = target.takeUnless { it == YearMonth.from(today) }?.toString()
+        day = null
+    }
+    fun selectTab(index: Int) {
+        tab = index
+        searching = false
+        query = ""
+        browse(YearMonth.from(today))
+    }
+    androidx.activity.compose.BackHandler(searching || tab != 0 || selected != null || browsing != null) {
+        if (searching) { searching = false; query = "" } else selectTab(0)
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        BillsBar(when (tab) { 1 -> "Upcoming"; 2 -> "Paid history"; else -> "Bills" },
+            search = { searching = !searching; query = "" }, add = { addSheet = true },
+            select = ::selectTab, library = library, account = account, settings = settings)
+        BillItems { records ->
+            var calendar by remember(records, today, month) { mutableStateOf<BillMonth?>(null) }
+            var agenda by remember(records, today) { mutableStateOf<List<BillOccurrence>?>(null) }
+            LaunchedEffect(records, today, month, tab) {
+                if (tab == 0) calendar = withContext(Dispatchers.Default) { BillMonth.build(records, month, today) }
+                if (tab == 1) agenda = withContext(Dispatchers.Default) { BillsAgenda.open(records, today, false) }
             }
-        }
+            val activeKinds = remember(records) {
+                records.filter { !it.ended && !it.paused && !it.archived && it.start != null &&
+                    it.leads.isNotEmpty() && it.next() != null }.map(Bill::kind).distinct()
+            }
+            val blockedKinds = remember(activeKinds, notificationRefresh) {
+                if (!notificationsAllowed) emptyList() else activeKinds.filter { BillReminders.notificationsBlocked(context, it) }
+            }
+            val matches = remember(records, query) {
+                records.filter { it.matchesSearch(query) }.sortedWith(compareBy<Bill> { it.archived }.thenBy { it.title.lowercase() })
+            }
+            val visibleAgenda = agenda.orEmpty()
+            val confirmedPayment = payment?.takeIf { entry ->
+                records.any { bill -> bill.id == entry.bill.id && !bill.archived && !bill.ended && entry.completion in bill.completions }
+            }
+            val groups = remember(agenda, today) { visibleAgenda.groupBy { it.agendaSection(today) } }
+            val done = remember(records) {
+                records.flatMap { bill -> bill.completions.map { bill to it } }
+                    .sortedByDescending { it.second.recorded }.groupBy { YearMonth.from(it.second.recorded) }
+            }
 
-        Column(Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = confirmedPayment != null,
-                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
-            ) {
-                confirmedPayment?.let { confirmed ->
-                    val next = confirmed.nextDue(today)?.takeIf { nextPerItem || YearMonth.from(it) == YearMonth.from(today) }
-                    BillPaymentConfirmation(confirmed, next, showBillName = true, onUndo = {
-                        scope.launch {
-                            if (billWrite(context) { BillsStore.undo(context, confirmed.bill.id, confirmed.completion) } &&
-                                payment == confirmed) payment = null
-                        }
-                    }, onDismiss = { payment = null })
+            fun complete(item: BillOccurrence) {
+                scope.launch(Dispatchers.Main.immediate) {
+                    recordBillPayment(context, item, today)?.let { payment = it }
                 }
             }
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+
+            Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = confirmedPayment != null,
+                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
                 ) {
-                    item("libraries") {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            BillKind.entries.forEach { kind ->
-                                val count = records.count { it.kind == kind && !it.archived && !it.ended }
-                                Column(Modifier.weight(if (kind == BillKind.SUBSCRIPTION) 1.35f else 1f)
-                                    .clip(BillPanelShape).background(MaterialTheme.colorScheme.surface)
-                                    .clickable { library(kind) }.padding(vertical = 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    BillGlyph(kind)
-                                    Text(if (kind == BillKind.EMI) "EMIs" else libraryTitle(kind),
-                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(count.toString(), style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary)
+                    confirmedPayment?.let { confirmed ->
+                        val next = confirmed.nextDue(today)?.takeIf { nextPerItem || YearMonth.from(it) == YearMonth.from(today) }
+                        BillPaymentConfirmation(confirmed, next, showBillName = true, onUndo = {
+                            scope.launch {
+                                if (billWrite(context) { BillsStore.undo(context, confirmed.bill.id, confirmed.completion) } &&
+                                    payment == confirmed) payment = null
+                            }
+                        }, onDismiss = { payment = null })
+                    }
+                }
+                key(tab, searching) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 48.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (searching) item("search") {
+                            OutlinedTextField(query, { query = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("Name, bank or last four digits") },
+                                trailingIcon = { IconButton(onClick = { searching = false; query = "" }) {
+                                    Icon(Icons.Default.Clear, "Close search")
+                                } })
+                        }
+                        if (searching) {
+                            if (matches.isEmpty()) item("no-matches") { Text("No matching bills or cards") }
+                            items(matches, key = { "match-${it.id}" }) { bill ->
+                                val status = when {
+                                    bill.archived -> "Archived"
+                                    bill.ended -> "Finished"
+                                    bill.paused -> "Paused"
+                                    else -> bill.next(today.takeIf { bill.kind == BillKind.SUBSCRIPTION })?.dateLabel(today)
+                                        ?: if (bill.start == null) "No due date" else "Paid"
                                 }
+                                BillRow(bill.title, "${bill.kind.label} · $status" + if (bill.lastFour.isBlank()) "" else " · •• ${bill.lastFour}",
+                                    bill.kind, { open(bill.id, null) }, service = bill.service, card = bill.takeIf { it.kind == BillKind.CARD })
+                            }
+                            return@LazyColumn
+                        }
+                        val page = calendar
+                        if (tab == 0 && page != null) item("month") {
+                            MonthCalendar(page, today, selected, ::browse) { date ->
+                                day = if (date == selected) null else date.toString()
                             }
                         }
-                    }
-                    if (records.isNotEmpty()) item("controls") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (searching) {
-                                OutlinedTextField(query, { query = it.take(100) }, Modifier.weight(1f), singleLine = true,
-                                    label = { Text("Name, bank or last four digits") })
-                            } else {
-                                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                                    listOf("Month", "Upcoming", "Paid").forEachIndexed { index, name ->
-                                        SegmentedButton(selected = tab == index, onClick = { tab = index },
-                                            icon = {}, shape = SegmentedButtonDefaults.itemShape(index, 3)) { Text(name) }
+                        if (!notificationsAllowed && activeKinds.isNotEmpty()) {
+                            item("notifications") {
+                                BillRow("Notifications are off", "Saved dates still appear in Bills", BillKind.BILL, onClick = {
+                                    if (Build.VERSION.SDK_INT >= 33 && !context.getSharedPreferences("bills_ui", 0).getBoolean("asked", false)) {
+                                        context.getSharedPreferences("bills_ui", 0).edit().putBoolean("asked", true).apply()
+                                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else BillReminders.openNotificationSettings(context)
+                                }) { Icon(Icons.Default.KeyboardArrowRight, null) }
+                            }
+                        }
+
+                        items(blockedKinds, key = { "channel-${it.name}" }) { kind ->
+                            BillRow("Notifications off for ${libraryTitle(kind).lowercase()}", "Open Android settings", kind,
+                                { BillReminders.openNotificationSettings(context, kind) }) { Icon(Icons.Default.KeyboardArrowRight, null) }
+                        }
+                        if (records.isEmpty()) {
+                            item("empty") {
+                                Surface(shape = BillPanelShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text("Keep track of what’s due", style = MaterialTheme.typography.titleLarge)
+                                        Text("Add a bill, subscription, loan or card. You can save a card without a due date.")
+                                        Button(onClick = { addSheet = true }) { Text("Add your first item") }
                                     }
                                 }
                             }
-                            IconButton(onClick = { searching = !searching; query = "" }) {
-                                Icon(if (searching) Icons.Default.Clear else Icons.Default.Search,
-                                    if (searching) "Close search" else "Search all bills")
+                        } else if (tab == 2) {
+                            if (done.isEmpty()) item("no-history") { BillSection("No payments recorded yet") }
+                            done.forEach { (month, entries) ->
+                                item("paid-$month") { BillSection(labelMonth(month.atDay(1))) }
+                                items(entries, key = { "paid-${it.first.id}-${it.second.number}" }) { (bill, receipt) ->
+                                    BillRow(bill.title, "Paid ${shortBillDate(receipt.recorded)} · Due ${shortBillDate(receipt.due)}",
+                                        bill.kind, { open(bill.id, null) }, service = bill.service,
+                                        value = receipt.amount?.let { billMoney(it, bill.currency) },
+                                        card = bill.takeIf { it.kind == BillKind.CARD })
+                                }
                             }
-                        }
-                    }
-                    if (searching && records.isNotEmpty()) {
-                        if (matches.isEmpty()) item("no-matches") { Text("No matching bills or cards") }
-                        items(matches, key = { "match-${it.id}" }) { bill ->
-                            val status = when {
-                                bill.archived -> "Archived"
-                                bill.ended -> "Finished"
-                                bill.paused -> "Paused"
-                                else -> bill.next(today.takeIf { bill.kind == BillKind.SUBSCRIPTION })?.dateLabel(today)
-                                    ?: if (bill.start == null) "No due date" else "Paid"
+                        } else if (tab == 0 && page != null) {
+                            val entries = if (selected == null) page.open else page.dueByDate[selected].orEmpty()
+                            val receipts = if (selected == null) emptyList() else page.paidByDate[selected].orEmpty()
+                            val ordered = when (sort) {
+                                BillSort.DATE -> entries
+                                BillSort.NAME -> entries.sortedBy { it.bill.title.lowercase() }
+                                BillSort.AMOUNT -> entries.sortedWith(compareBy<BillOccurrence> { it.bill.currency }.thenByDescending { it.amount })
                             }
-                            BillRow(bill.title, "${bill.kind.label} · $status" + if (bill.lastFour.isBlank()) "" else " · •• ${bill.lastFour}",
-                                bill.kind, { open(bill.id, null) }, service = bill.service, card = bill.takeIf { it.kind == BillKind.CARD })
-                        }
-                        return@LazyColumn
-                    }
-                    if (!notificationsAllowed && activeKinds.isNotEmpty()) {
-                        item("notifications") {
-                            BillRow("Notifications are off", "Saved dates still appear in Bills", BillKind.BILL, onClick = {
-                                if (Build.VERSION.SDK_INT >= 33 && !context.getSharedPreferences("bills_ui", 0).getBoolean("asked", false)) {
-                                    context.getSharedPreferences("bills_ui", 0).edit().putBoolean("asked", true).apply()
-                                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else BillReminders.openNotificationSettings(context)
-                            }) { Icon(Icons.Default.KeyboardArrowRight, null) }
-                        }
-                    }
-
-                    items(blockedKinds, key = { "channel-${it.name}" }) { kind ->
-                        BillRow("Notifications off for ${libraryTitle(kind).lowercase()}", "Open Android settings", kind,
-                            { BillReminders.openNotificationSettings(context, kind) }) { Icon(Icons.Default.KeyboardArrowRight, null) }
-                    }
-                    if (records.isEmpty()) {
-                        item("empty") {
-                            Surface(shape = BillPanelShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Keep track of what’s due", style = MaterialTheme.typography.titleLarge)
-                                    Text("Add a bill, subscription, loan or card. You can save a card without a due date.")
-                                    Button(onClick = { addSheet = true }, modifier = Modifier.semantics {
-                                        contentDescription = "Add bill or card"
-                                    }) { Text("Add your first item") }
+                            val overdue = if (selected == null) page.carried + ordered.filter { it.due < today } else emptyList()
+                            val upcoming = if (selected == null) ordered.filter { it.due >= today } else ordered
+                            if (overdue.isNotEmpty()) {
+                                item("overdue") { BillSection("Past due · ${overdue.size}") }
+                                items(overdue, key = { it.key }) { entry ->
+                                    CalendarRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) })
+                                }
+                            }
+                            item("upcoming") {
+                                CalendarHeading(selected?.let(::shortBillDate) ?: "Upcoming", sort) { sort = it }
+                            }
+                            items(upcoming, key = { it.key }) { entry ->
+                                CalendarRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) })
+                            }
+                            items(receipts, key = { "receipt-${it.bill.id}-${it.receipt.number}" }) { (bill, receipt) ->
+                                BillRow(bill.title, "Paid ${shortBillDate(receipt.recorded)}", bill.kind, { open(bill.id, null) },
+                                    service = bill.service, value = receipt.amount?.let { billMoney(it, bill.currency) })
+                            }
+                            if (upcoming.isEmpty() && receipts.isEmpty()) item("no-dates") {
+                                Text(if (selected != null) "No bills on this date" else "No upcoming bills this month",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { selectTab(1) }) { Text("See upcoming dates") }
+                            }
+                        } else if (tab == 0 || agenda == null) {
+                            item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        } else if (visibleAgenda.isEmpty()) {
+                            item("clear") {
+                                Column(Modifier.padding(12.dp)) {
+                                    BillSection("Nothing upcoming")
+                                }
+                            }
+                        } else {
+                            item("summary") { AgendaSummary(visibleAgenda, today, nextPerItem) }
+                            groups.forEach { (label, entries) ->
+                                item("section-$label") { BillSection("$label · ${entries.size}") }
+                                items(entries, key = { it.key }) { entry ->
+                                    AgendaRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) },
+                                        modifier = Modifier.animateItem())
                                 }
                             }
                         }
-                    } else if (tab == 2) {
-                        if (done.isEmpty()) item("no-history") { BillSection("No payments recorded yet") }
-                        done.forEach { (month, entries) ->
-                            item("paid-$month") { BillSection(labelMonth(month.atDay(1))) }
-                            items(entries, key = { "paid-${it.first.id}-${it.second.number}" }) { (bill, receipt) ->
-                                BillRow(bill.title, "Paid ${shortBillDate(receipt.recorded)} · Due ${shortBillDate(receipt.due)}",
-                                    bill.kind, { open(bill.id, null) }, service = bill.service,
-                                    value = receipt.amount?.let { billMoney(it, bill.currency) },
-                                    card = bill.takeIf { it.kind == BillKind.CARD })
+                        if (tab == 0) {
+                            item("libraries") {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    BillKind.entries.forEach { kind ->
+                                        val count = records.count { it.kind == kind && !it.archived && !it.ended }
+                                        Column(Modifier.weight(if (kind == BillKind.SUBSCRIPTION) 1.35f else 1f)
+                                            .clip(BillPanelShape).background(MaterialTheme.colorScheme.surface)
+                                            .clickable { library(kind) }.padding(vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            BillGlyph(kind)
+                                            Text(if (kind == BillKind.EMI) "EMIs" else libraryTitle(kind),
+                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(count.toString(), style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    } else if (agenda == null) {
-                        item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    } else if (visibleAgenda.isEmpty()) {
-                        item("clear") {
-                            Column(Modifier.padding(12.dp)) {
-                                BillSection(if (nextPerItem) "Nothing upcoming" else "Nothing outstanding this month")
-                                if (!nextPerItem) TextButton(onClick = { tab = 1 }) { Text("See upcoming dates") }
-                            }
-                        }
-                    } else {
-                        item("summary") { AgendaSummary(visibleAgenda, today, nextPerItem) }
-                        groups.forEach { (label, entries) ->
-                            item("section-$label") { BillSection("$label · ${entries.size}") }
-                            items(entries, key = { it.key }) { entry ->
-                                AgendaRow(entry, today, { open(entry.bill.id, entry.cycle) }, { complete(entry) },
-                                    modifier = Modifier.animateItem())
-                            }
-                        }
-                    }
-                    if (tab == 0) {
-                        val pinned = records.filter { it.kind == BillKind.CARD && it.pinned && !it.archived }.take(2)
-                        if (pinned.isNotEmpty()) item("pinned") {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                pinned.forEach { card ->
-                                    BillCardFace(card, Modifier.weight(1f).height(96.dp).clip(BillPanelShape).clickable { open(card.id, null) },
-                                        compact = true)
+                            val pinned = records.filter { it.kind == BillKind.CARD && it.pinned && !it.archived }.take(2)
+                            if (pinned.isNotEmpty()) item("pinned") {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pinned.forEach { card ->
+                                        BillCardFace(card, Modifier.weight(1f).height(96.dp).clip(BillPanelShape).clickable { open(card.id, null) },
+                                            compact = true)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                if (records.isNotEmpty()) FloatingActionButton(
-                    onClick = { addSheet = true },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) { Icon(Icons.Default.Add, "Add bill or card") }
             }
         }
     }

@@ -867,19 +867,13 @@ fun MainAppScreen(
                 }
 
                 composable(Screen.Bills.route) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        MainTopBar(
-                            title = "Bills",
-                            activeStreakDays = activeStreakDays,
-                            economyProfile = economyProfile,
-                            navController = navController
-                        )
-                        com.focusbyrj.app.ui.screens.bills.BillsScreen(
-                            open = { id, cycle -> navController.navigate(MainNavigation.billItem(id, cycle)) },
-                            library = { navController.navigate("bills/library/${it.name}") },
-                            add = { navController.navigate("bills/add/${it.name}") },
-                        )
-                    }
+                    com.focusbyrj.app.ui.screens.bills.BillsScreen(
+                        open = { id, cycle -> navController.navigate(MainNavigation.billItem(id, cycle)) },
+                        library = { navController.navigate("bills/library/${it.name}") },
+                        add = { navController.navigate("bills/add/${it.name}") },
+                        account = { navController.navigate(Screen.Account.route) { launchSingleTop = true } },
+                        settings = { navController.navigate(Screen.PreferencesHub.route) { launchSingleTop = true } },
+                    )
                 }
                 composable("bills/library/{kind}") { entry ->
                     val kind = com.focusbyrj.app.data.bills.BillKind.valueOf(checkNotNull(entry.arguments?.getString("kind")))

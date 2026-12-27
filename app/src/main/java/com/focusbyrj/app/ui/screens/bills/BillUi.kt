@@ -133,18 +133,18 @@ private fun BillKind.ink(): Color {
 }
 
 @Composable
-internal fun BillGlyph(kind: BillKind, provider: String = "", name: String = "") {
+internal fun BillGlyph(kind: BillKind, provider: String = "", name: String = "", size: Int = 42) {
     val service = SubscriptionCatalog.find(provider)
     val color = kind.ink()
-    Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(color.copy(alpha = 0.13f)),
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .28f).dp)).background(color.copy(alpha = 0.13f)),
         contentAlignment = Alignment.Center) {
         val icon = service?.icon
         if (icon != null) {
-            Image(painterResource(icon), null, Modifier.padding(7.dp).fillMaxSize())
+            Image(painterResource(icon), null, Modifier.fillMaxSize())
         } else if (kind == BillKind.SUBSCRIPTION && name.isNotBlank()) {
             Text((service?.name ?: name).trim().take(1).uppercase(), color = color, fontWeight = FontWeight.Bold)
         } else {
-            Icon(painterResource(kind.icon()), null, Modifier.size(21.dp), tint = color)
+            Icon(painterResource(kind.icon()), null, Modifier.size((size / 2).dp), tint = color)
         }
     }
 }

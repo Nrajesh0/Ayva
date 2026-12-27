@@ -52,6 +52,12 @@ internal object SubscriptionCatalog {
 }
 
 internal fun billMoney(amount: Long, code: String): String {
+    if (code == "INR") {
+        val (whole, paise) = BigDecimal.valueOf(amount, 2).abs().toPlainString().split('.')
+        val prefix = whole.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+        val grouped = if (prefix.isEmpty()) whole else "$prefix,${whole.takeLast(3)}"
+        return (if (amount < 0) "−" else "") + "₹$grouped.$paise"
+    }
     val currency = Currency.getInstance(code)
     return NumberFormat.getCurrencyInstance(Locale.getDefault()).apply {
         this.currency = currency
