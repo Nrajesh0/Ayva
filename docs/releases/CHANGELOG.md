@@ -2,7 +2,7 @@
 
 This is a compact implementation history, not a complete release list or a claim
 that every milestone was published. Use [GitHub Releases](https://github.com/Nrajesh0/Ayva/releases)
-for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.63 / 163. A version bump is not evidence of
+for actual artifacts and Git/CI for the exact revision. App metadata is prepared for 2.0.64 / 164. A version bump is not evidence of
 publication; use GitHub Releases for the published status.
 
 | Checkpoint | Retained decision/outcome |
@@ -30,6 +30,7 @@ publication; use GitHub Releases for the published status.
 | 2.0.57 | Redesign the Bills agenda and card wallet. Add one-cycle due date changes, subscription trial and autopay reminders, and EMI schedule revisions and early closure with payment history. |
 | 2.0.58 | Show payment confirmations inline with Undo, keep the monthly agenda scoped to the current month, and bring CardKeep artwork to the wallet and card reminders. |
 | 2.0.59 | Open reminders at the exact payment cycle, improve snooze and payment-history handling, and streamline Bills setup and reminder editing. |
+| 2.0.64 | Show variant artwork and multiple items on a calendar date, add 28 IndusInd card fronts, improve Bills icons, and calculate editable payment estimates from statement dates. |
 | 2.0.63 | Group overdue and upcoming payments below the calendar, sort older overdue bills consistently, and move category shortcuts into Manage bills. |
 | 2.0.62 | Swipe between months in Bills, see a clearer calendar in Pitch Black, browse 1,559 subscription entries and view issuer artwork for supported cards. Estimate monthly payment dates from statement dates and correct individual cycles. |
 | 2.0.61 | View bills on a monthly calendar, see outstanding totals in Indian rupees, and sort upcoming payments by date or amount. |

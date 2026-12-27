@@ -50,32 +50,32 @@ License: licenses/CardKeep-GPL-3.0.txt
 Additional directory icons
 Simple Icons (CC0-1.0), Lobe Icons (MIT, license below), and provider site icons.
 Site marks remain the property of their owners and identify providers only.
-bills_bank_onecard: https://getonecard.app (site icon via Google S2)
+bills_bank_onecard: https://getonecard.app (vector mark based on issuer icon)
 bills_bank_standardchartered: https://sc.com (site icon via Google S2)
-bills_bank_amex: https://americanexpress.com (site icon via Google S2)
+bills_bank_amex: https://play.google.com/store/apps/details?id=com.americanexpress.android.acctsvcs.in
 bills_bank_aubank: https://aubank.in (site icon via Google S2)
 bills_bank_axisbank: https://axismf.com (site icon via Google S2)
-bills_bank_bobcard: https://bankofbaroda.in (site icon via Google S2)
-bills_bank_hdfcbank: https://hdfcbank.bank.in (site icon via Google S2)
+bills_bank_bobcard: https://play.google.com/store/apps/details?id=com.bob.fe
+bills_bank_hdfcbank: https://hdfcbank.bank.in (vector mark based on issuer icon)
 bills_bank_hsbc: https://hsbc.co.in (site icon via Google S2)
-bills_bank_icicibank: https://icicibank.com (site icon via Google S2)
-bills_bank_idfcfirst: https://idfcfirstbank.com (site icon via Google S2)
+bills_bank_icicibank: https://play.google.com/store/apps/details?id=com.csam.icici.bank.imobile
+bills_bank_idfcfirst: https://play.google.com/store/apps/details?id=com.idfcfirstbank.optimus
 bills_bank_indusind: https://indusind.com (site icon via Google S2)
-bills_bank_kotak: https://kotak.com (site icon via Google S2)
-bills_bank_rblbank: https://rblbank.com (site icon via Google S2)
-bills_bank_sbicard: https://onlinesbi.sbi (site icon via Google S2)
-bills_bank_slice: https://www.sliceit.com/favicon.ico
-bills_bank_yesbank: https://yesbank.in (site icon via Google S2)
+bills_bank_kotak: https://play.google.com/store/apps/details?id=com.kotak.bank.mobile
+bills_bank_rblbank: https://play.google.com/store/apps/details?id=com.rblbank.mobank
+bills_bank_sbicard: https://onlinesbi.sbi (vector mark based on issuer icon)
+bills_bank_slice: https://play.google.com/store/apps/details?id=indwin.c3.shareapp
+bills_bank_yesbank: https://play.google.com/store/apps/details?id=in.irisbyyes.app
 bills_logo_1password: simple-icons@14.15.0/icons/1password.svg
 bills_logo_adblockplus: simple-icons@14.15.0/icons/adblockplus.svg
-bills_logo_adda247: https://adda247.com (site icon via Google S2)
+bills_logo_adda247: https://play.google.com/store/apps/details?id=com.adda247.app
 bills_logo_adguard: simple-icons@14.15.0/icons/adguard.svg
 bills_logo_adobe: https://adobe.com (site icon via Google S2)
 bills_logo_adobecreativecloud: https://adobe.com (site icon via Google S2)
-bills_logo_aha: https://aha.video (site icon via Google S2)
+bills_logo_aha: https://play.google.com/store/apps/details?id=ahaflix.tv
 bills_logo_airtable: simple-icons@14.15.0/icons/airtable.svg
-bills_logo_airtel: https://airtel.in (site icon via Google S2)
-bills_logo_airtelxstreamplay: https://airtel.in (site icon via Google S2)
+bills_logo_airtel: https://play.google.com/store/apps/details?id=com.myairtelapp
+bills_logo_airtelxstreamplay: https://play.google.com/store/apps/details?id=tv.accedo.airtel.wynk
 bills_logo_aistudio: @lobehub/icons-static-svg@1.65.0/icons/aistudio-color.svg
 bills_logo_akamai: simple-icons@14.15.0/icons/akamai.svg
 bills_logo_akiflow: simple-icons@14.15.0/icons/akiflow.svg
@@ -85,11 +85,11 @@ bills_logo_amazon: simple-icons@14.15.0/icons/amazon.svg
 bills_logo_amazonluna: simple-icons@14.15.0/icons/amazonluna.svg
 bills_logo_amazonmusic: simple-icons@14.15.0/icons/amazonmusic.svg
 bills_logo_amazonmxplayer: https://mxplayer.in (site icon via Google S2)
-bills_logo_amazonprime: https://amazon.in (site icon via Google S2)
+bills_logo_amazonprime: simple-icons@14.15.0/icons/amazonprime.svg
 bills_logo_amazonwebservices: simple-icons@14.15.0/icons/amazonwebservices.svg
 bills_logo_anthropic: @lobehub/icons-static-svg@1.65.0/icons/anthropic.svg
 bills_logo_anydesk: simple-icons@14.15.0/icons/anydesk.svg
-bills_logo_apple: https://apple.com (site icon via Google S2)
+bills_logo_apple: simple-icons@14.15.0/icons/apple.svg
 bills_logo_applepodcasts: simple-icons@14.15.0/icons/applepodcasts.svg
 bills_logo_appsmith: simple-icons@14.15.0/icons/appsmith.svg
 bills_logo_arstechnica: simple-icons@14.15.0/icons/arstechnica.svg
@@ -120,7 +120,7 @@ bills_logo_brevo: simple-icons@14.15.0/icons/brevo.svg
 bills_logo_buffer: simple-icons@14.15.0/icons/buffer.svg
 bills_logo_buildkite: simple-icons@14.15.0/icons/buildkite.svg
 bills_logo_buymeacoffee: simple-icons@14.15.0/icons/buymeacoffee.svg
-bills_logo_byjus: https://byjus.com (site icon via Google S2)
+bills_logo_byjus: https://play.google.com/store/apps/details?id=com.byjus.thelearningapp
 bills_logo_calendly: simple-icons@14.15.0/icons/calendly.svg
 bills_logo_canvapro: https://canva.com (site icon via Google S2)
 bills_logo_carrd: simple-icons@14.15.0/icons/carrd.svg
@@ -150,7 +150,7 @@ bills_logo_contentful: simple-icons@14.15.0/icons/contentful.svg
 bills_logo_copilot: @lobehub/icons-static-svg@1.65.0/icons/copilot-color.svg
 bills_logo_coreldraw: simple-icons@14.15.0/icons/coreldraw.svg
 bills_logo_cpanel: simple-icons@14.15.0/icons/cpanel.svg
-bills_logo_cultfit: https://cult.fit (site icon via Google S2)
+bills_logo_cultfit: https://play.google.com/store/apps/details?id=fit.cure.android
 bills_logo_cursor: @lobehub/icons-static-svg@1.65.0/icons/cursor.svg
 bills_logo_dashlane: simple-icons@14.15.0/icons/dashlane.svg
 bills_logo_databricks: simple-icons@14.15.0/icons/databricks.svg
@@ -242,9 +242,9 @@ bills_logo_intercom: simple-icons@14.15.0/icons/intercom.svg
 bills_logo_ionos: simple-icons@14.15.0/icons/ionos.svg
 bills_logo_itvx: simple-icons@14.15.0/icons/itvx.svg
 bills_logo_jetbrains: simple-icons@14.15.0/icons/jetbrains.svg
-bills_logo_jio: https://jio.com (site icon via Google S2)
-bills_logo_jiocloud: https://jiocloud.com (site icon via Google S2)
-bills_logo_jiosaavnpro: https://jiosaavn.com (site icon via Google S2)
+bills_logo_jio: https://play.google.com/store/apps/details?id=com.jio.myjio
+bills_logo_jiocloud: https://play.google.com/store/apps/details?id=jio.cloud.drive
+bills_logo_jiosaavnpro: https://play.google.com/store/apps/details?id=com.jio.media.jiobeats
 bills_logo_jiotvpremium: https://jiotv.com (site icon via Google S2)
 bills_logo_jira: simple-icons@14.15.0/icons/jira.svg
 bills_logo_kagi: simple-icons@14.15.0/icons/kagi.svg
@@ -268,7 +268,7 @@ bills_logo_mailchimp: simple-icons@14.15.0/icons/mailchimp.svg
 bills_logo_mailgun: simple-icons@14.15.0/icons/mailgun.svg
 bills_logo_make: @lobehub/icons-static-svg@1.65.0/icons/make-color.svg
 bills_logo_malwarebytes: simple-icons@14.15.0/icons/malwarebytes.svg
-bills_logo_manoramamax: https://manoramamax.com (site icon via Google S2)
+bills_logo_manoramamax: https://play.google.com/store/apps/details?id=com.mmtv.manoramamax.android
 bills_logo_manus: @lobehub/icons-static-svg@1.65.0/icons/manus.svg
 bills_logo_mapbox: simple-icons@14.15.0/icons/mapbox.svg
 bills_logo_mcafee: simple-icons@14.15.0/icons/mcafee.svg
@@ -311,7 +311,7 @@ bills_logo_o2: simple-icons@14.15.0/icons/o2.svg
 bills_logo_odoo: simple-icons@14.15.0/icons/odoo.svg
 bills_logo_okcupid: simple-icons@14.15.0/icons/okcupid.svg
 bills_logo_okta: simple-icons@14.15.0/icons/okta.svg
-bills_logo_oliveboard: https://oliveboard.in (site icon via Google S2)
+bills_logo_oliveboard: https://play.google.com/store/apps/details?id=in.oliveboard.prep
 bills_logo_onlyfans: simple-icons@14.15.0/icons/onlyfans.svg
 bills_logo_onlyoffice: simple-icons@14.15.0/icons/onlyoffice.svg
 bills_logo_onstar: simple-icons@14.15.0/icons/onstar.svg
@@ -403,22 +403,22 @@ bills_logo_starz: simple-icons@14.15.0/icons/starz.svg
 bills_logo_strava: simple-icons@14.15.0/icons/strava.svg
 bills_logo_streamlabs: simple-icons@14.15.0/icons/streamlabs.svg
 bills_logo_substack: simple-icons@14.15.0/icons/substack.svg
-bills_logo_sunnxt: https://sunnxt.com (site icon via Google S2)
+bills_logo_sunnxt: https://play.google.com/store/apps/details?id=com.suntv.sunnxt
 bills_logo_suno: @lobehub/icons-static-svg@1.65.0/icons/suno.svg
 bills_logo_supabase: simple-icons@14.15.0/icons/supabase.svg
 bills_logo_surfshark: simple-icons@14.15.0/icons/surfshark.svg
 bills_logo_surveymonkey: simple-icons@14.15.0/icons/surveymonkey.svg
 bills_logo_symbolab: simple-icons@14.15.0/icons/symbolab.svg
 bills_logo_tailscale: simple-icons@14.15.0/icons/tailscale.svg
-bills_logo_tataplay: https://tataplay.com (site icon via Google S2)
-bills_logo_tataplaybinge: https://tataplay.com (site icon via Google S2)
+bills_logo_tataplay: https://play.google.com/store/apps/details?id=com.ryzmedia.tatasky
+bills_logo_tataplaybinge: https://play.google.com/store/apps/details?id=com.tatasky.binge
 bills_logo_teamviewer: simple-icons@14.15.0/icons/teamviewer.svg
 bills_logo_techcrunch: simple-icons@14.15.0/icons/techcrunch.svg
 bills_logo_termius: simple-icons@14.15.0/icons/termius.svg
-bills_logo_testbookpass: https://testbook.com (site icon via Google S2)
+bills_logo_testbookpass: https://play.google.com/store/apps/details?id=com.testbook.tbapp
 bills_logo_theeconomictimes: https://economicTimes.indiatimes.com (site icon via Google S2)
 bills_logo_theguardian: simple-icons@14.15.0/icons/theguardian.svg
-bills_logo_thehindu: https://thehindu.com (site icon via Google S2)
+bills_logo_thehindu: https://play.google.com/store/apps/details?id=com.mobstac.thehindu
 bills_logo_thewashingtonpost: simple-icons@14.15.0/icons/thewashingtonpost.svg
 bills_logo_ticktick: simple-icons@14.15.0/icons/ticktick.svg
 bills_logo_tidal: simple-icons@14.15.0/icons/tidal.svg
