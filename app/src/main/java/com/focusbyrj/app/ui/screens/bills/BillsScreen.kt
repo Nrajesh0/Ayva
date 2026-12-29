@@ -42,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
@@ -493,7 +492,7 @@ internal fun SharedTransitionScope.walletCardTransition(id: String, visibility: 
     Modifier.sharedBounds(rememberSharedContentState(key = "bills-wallet-$id"), visibility)
 
 @Composable
-private fun BillCardStack(cards: List<Bill>, today: LocalDate, open: (String) -> Unit,
+internal fun BillCardStack(cards: List<Bill>, today: LocalDate, open: (String) -> Unit,
     cardTransition: (@Composable (String) -> Modifier)?, showAll: () -> Unit,
 ) {
     var spread by rememberSaveable { mutableStateOf(false) }
@@ -538,9 +537,14 @@ private fun BillCardStack(cards: List<Bill>, today: LocalDate, open: (String) ->
                 ordered.asReversed().forEachIndexed { backIndex, card ->
                     key(card.id) {
                         val index = ordered.indexOf(card)
-                        val scale by animateFloatAsState(1f - index * 0.035f, tween(240), label = "card depth")
+                        val scale by animateFloatAsState(1f - index * 0.047f, tween(240), label = "card depth")
                         val shared = cardTransition?.invoke(card.id) ?: Modifier
-                        BillCardFace(card, Modifier.fillMaxWidth().padding(top = (backIndex * 24).dp).scale(scale).graphicsLayer {
+                        BillCardFace(card, Modifier.fillMaxWidth().padding(top = (backIndex * 22 + 8).dp).graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f)
+                            rotationY = if (index == 0) displacement / threshold * -2f else 0f
+                            cameraDistance = 16f * density
                             translationX = displacement * if (index == 0) 0.65f else 0.14f
                             rotationZ = if (index == 0) (displacement / (threshold * 3)) * 3f else 0f
                         }.then(shared)

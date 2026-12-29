@@ -240,13 +240,13 @@ internal fun BillKind.recordLabel() = when (this) {
 }
 
 @Composable
-private fun CardFront(art: CardArt, image: Int, modifier: Modifier) {
+private fun CardFront(art: CardArt, image: Int, modifier: Modifier, fullSize: Boolean = false) {
     // Issuer files contain transparent margins. IDFC supplies two colourways side by side.
-    val portrait = art.id in setOf("icici_hpcl", "icici_mmt", "axis_reserve", "axis_magnus", "idfc_millennia", "indusind_tiger", "indusind_pinnacle")
     val alignment = if (art.id == "idfc_millennia") androidx.compose.ui.BiasAlignment(-.76f, 0f) else Alignment.Center
     Box(modifier, contentAlignment = Alignment.Center) {
         val description = "${art.bank} ${art.name} card design"
-        val bounds = Modifier.aspectRatio(if (portrait) .63f else 1.58f)
+        val bounds = Modifier.aspectRatio(if (art.portrait) .63f else 1.58f)
+            .then(if (fullSize) Modifier.walletFinish() else Modifier)
         if (art.id.startsWith("amex_") || art.id == "indusind_eazydiner_platinum") {
             // Downsample the large issuer images for previews and thumbnails.
             AsyncImage(model = image, contentDescription = description, modifier = bounds, contentScale = ContentScale.Crop)
@@ -280,33 +280,17 @@ internal fun BillCardThumb(bill: Bill, size: Int? = null) {
 @Composable
 internal fun BillCardFace(bill: Bill, modifier: Modifier = Modifier, detail: String? = null, compact: Boolean = false) {
     val art = remember(bill.bank, bill.title, bill.design, bill.cardProduct) { CardArts.resolve(bill) }
-    val ink = if (art.light) Color(0xff15171c) else Color.White
     val image = art.front()
-    // An opaque page surface also masks the cards behind a portrait front in the wallet.
     Column(modifier.background(MaterialTheme.colorScheme.surface), horizontalAlignment = Alignment.CenterHorizontally) {
         val face = Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1.58f)
-        if (image != null) {
-            CardFront(art, image, face)
+        if (image != null && !art.drawWalletFace) {
+            CardFront(art, image, face, fullSize = true)
         } else {
-            Box(face.clip(BillPanelShape).border(1.dp, ink.copy(alpha = .18f), BillPanelShape)) {
-                Canvas(Modifier.matchParentSize()) { drawCardArt(art) }
-                Column(Modifier.fillMaxSize().padding(if (compact) 12.dp else 20.dp),
-                    verticalArrangement = Arrangement.SpaceBetween) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        bankIcon(bill.bank)?.let {
-                            Image(painterResource(it), null, Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
-                        }
-                        Text(bill.bank.ifBlank { "Card" }, color = ink, style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(art.name.ifBlank { CardArts.product(bill)?.name ?: bill.cardType.label },
-                        color = ink, fontWeight = FontWeight.SemiBold,
-                        style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineSmall,
-                        maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-                }
+            Box(face, contentAlignment = Alignment.Center) {
+                WalletFace(art, bill, Modifier.aspectRatio(if (art.portrait) .63f else 1.58f), compact)
             }
         }
-        Row(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(top = 8.dp),
+        Row(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(bill.title.ifBlank { art.name.ifBlank { "Card preview" } }, Modifier.weight(1f),
                 style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,

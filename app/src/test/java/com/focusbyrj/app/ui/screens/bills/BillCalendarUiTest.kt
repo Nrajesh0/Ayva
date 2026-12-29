@@ -34,6 +34,52 @@ import org.robolectric.annotation.GraphicsMode
 class BillCalendarUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun walletShowsVariantFacesAndSwipesToNextCard() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AppThemeManager.init(app)
+        AppThemeManager.setThemeMode(app, ThemeMode.OLED)
+        val cards = listOf(
+            Bill(kind = BillKind.CARD, title = "Shopping", bank = "Axis Bank", cardProduct = "axis_flipkart", lastFour = "4321"),
+            Bill(kind = BillKind.CARD, title = "Travel", bank = "IndusInd Bank", cardProduct = "indusind_legend"),
+            Bill(kind = BillKind.CARD, title = "Everyday", bank = "ICICI Bank", cardProduct = "icici_amazon")
+        )
+        lateinit var view: android.view.View
+        compose.setContent {
+            view = LocalView.current
+            FocusByRjTheme {
+                Surface {
+                    Column(Modifier.fillMaxSize().padding(16.dp)) {
+                        BillCardStack(cards, LocalDate.of(2026, 12, 17), {}, null, {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Show Shopping").assertIsSelected()
+        fun captureWallet(name: String) = compose.runOnIdle {
+            val root = view.rootView
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            File("build/test-results/testDebugUnitTest/$name.png").apply {
+                parentFile!!.mkdirs()
+                outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            bitmap.recycle()
+        }
+        captureWallet("bills-wallet")
+        compose.runOnIdle { AppThemeManager.setThemeMode(app, ThemeMode.LIGHT) }
+        compose.waitForIdle()
+        captureWallet("bills-wallet-light")
+        compose.runOnIdle { AppThemeManager.setThemeMode(app, ThemeMode.OLED) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Axis Bank Flipkart card design", useUnmergedTree = true)
+            .performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription("Show Travel").assertIsSelected()
+        compose.onNodeWithText("Spread cards").performClick()
+        compose.onNodeWithText("Stack cards").assertExists()
+        compose.waitForIdle()
+        captureWallet("bills-wallet-spread")
+    }
+
     @Test fun issuerArtworkMasksThePreviousCardAndKeepsPersonalDetailsOutside() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         AppThemeManager.init(app)
@@ -48,7 +94,7 @@ class BillCalendarUiTest {
                             title = name, bank = bank, cardProduct = product, lastFour = "1234")
                         BillCardFace(card("Axis Bank", "Flipkart", "axis_flipkart"), Modifier.fillMaxWidth())
                         BillCardFace(card("ICICI Bank", "Amazon Pay", "icici_amazon"), Modifier.fillMaxWidth())
-                        BillCardFace(card("Axis Bank", "Magnus", "axis_magnus"),
+                        BillCardFace(card("Axis Bank", "Travel", "axis_magnus"),
                             Modifier.fillMaxWidth().background(Color.Magenta).testTag("portrait"))
                     }
                 }
@@ -56,7 +102,7 @@ class BillCalendarUiTest {
         }
         val bounds = compose.onNodeWithTag("portrait").fetchSemanticsNode().boundsInRoot
         val image = compose.onNodeWithContentDescription("Axis Bank Magnus card design").fetchSemanticsNode().boundsInRoot
-        val label = compose.onNodeWithText("Magnus").fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("Travel").fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue(label.top >= image.bottom)
         compose.runOnIdle {
             val root = view.rootView
